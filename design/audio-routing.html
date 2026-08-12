@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rindra · Audio routing study</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#65e2bc;--blue:#85bcff;--amber:#ffbd70;--edge:#303640;--panel:#181b20;--sub:#b3bdca;background:#101215;color:#eef1f6;font:15px/1.45 "Noto Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body{max-width:1190px;margin:auto;padding:0 4vw 24px}
+header,footer,.row,.tabs,.send,.title,.summary,.label{display:flex;align-items:center;gap:12px}
+header,footer,.row,.title,.summary{justify-content:space-between}
+header{height:66px;border-bottom:1px solid var(--edge)}
+header img{width:108px}
+footer,header,small,p{font-size:13px;color:var(--sub)}
+h1,p,h2{margin:0}
+h1{font-size:29px;letter-spacing:-1px}
+h2{font-size:16px;letter-spacing:-.25px}
+a{color:var(--mint)}
+button,select,input{font:inherit;cursor:pointer;accent-color:var(--color)}
+button,select{font-size:14px;font-weight:580;border:1px solid #393f49;border-radius:8px;color:inherit;padding:9px 13px;background:#23272e}
+button:hover,select:hover{border-color:var(--sub)}
+:focus-visible{outline:2px solid white;outline-offset:2px}
+.title{margin:21px 0 14px}
+.tabs{border:1px solid var(--edge);border-radius:10px;padding:4px;background:#0d1013;gap:4px}
+.tabs button{background:none;border-color:transparent;color:var(--sub);padding:8px 13px;white-space:nowrap}
+.tabs [aria-pressed=true]{background:#203d35;color:var(--mint)}
+.summary{min-height:53px;margin-bottom:12px}
+.summary p{max-width:740px;font-size:14px}
+#disconnect{color:var(--amber);white-space:nowrap;font-size:13px}
+.panel{border-radius:15px;overflow:hidden;border:1px solid var(--edge);background:var(--panel)}
+.grid{display:grid;grid-template-columns:27% 1fr 1fr}
+.grid+.grid{border-top:1px solid var(--edge)}
+.grid>div{padding:12px 20px;min-width:0;display:flex;justify-content:center;flex-direction:column;gap:3px}
+.grid>div+div{border-left:1px solid var(--edge)}
+.grid>div:nth-child(2){--color:var(--mint)}
+.grid>div:nth-child(3){--color:var(--blue)}
+.grid.top>div{padding-block:17px;gap:9px;background:#1a1e24}
+.top>div+div{background:color-mix(in srgb,var(--color) 5%,#171a1f)}
+.row strong{color:var(--color);font-size:16px}
+.tag{font-size:11px;font-weight:670;letter-spacing:.8px;text-transform:uppercase;color:var(--sub)}
+.tag.on{color:var(--color)}
+select{width:100%;background:#111418}
+.color{width:8px;height:8px;border-radius:50%;background:var(--t)}
+.label{font-weight:600}
+.track small{padding-left:20px}
+.send{gap:14px}
+.send button{min-width:50px;font-size:12px;padding:6px 0;color:var(--sub)}
+.send button[aria-pressed=true]{color:var(--color);border-color:color-mix(in srgb,var(--color) 33%,#1a1f25);background:color-mix(in srgb,var(--color) 10%,#1a1f25)}
+input{min-width:20px;width:100%;margin:0;flex:1}
+button:disabled,input:disabled{cursor:default;opacity:.45}
+output{min-width:55px;text-align:right;font-size:13px}
+.off output{color:var(--sub)}
+.lock{font-size:13px;color:var(--sub)}
+.grid.bottom{background:#111418}
+.grid.bottom>div{padding-block:15px;gap:6px}
+.bottom b{font-size:13px;color:var(--color)}
+.bottom p{min-height:38px}
+footer{margin-top:15px}
+footer a{white-space:nowrap}
+@media(max-width:980px){.title{align-items:start;flex-direction:column}.grid>div{padding:12px}.send{gap:6px}.summary{align-items:start;flex-direction:column;min-height:auto}.row{flex-wrap:wrap;gap:3px}.grid{grid-template-columns:25% 1fr 1fr}}
+@media(max-width:735px){
+.grid{grid-template-columns:1fr 1fr}.grid>div:first-child{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center;gap:6px;padding-bottom:5px}
+.grid>div:nth-child(2){border:0}.grid>div{padding:10px}.grid.top>div{padding-block:12px}.grid.top>div:first-child,.bottom>div:first-child{display:none}
+.grid .track small{padding:0;font-size:12px;text-align:right}.label{font-size:14px;gap:6px}
+.tabs{width:100%}.tabs button{padding:8px 4px;flex:1;font-size:13px;white-space:normal}
+.send{display:grid;grid-template-columns:1fr 1fr;gap:4px}.send button{width:48px}.send input{grid-column:1/-1;grid-row:2;padding:5px 0}
+select{font-size:12px;padding:8px 0}.row{flex-direction:column;align-items:start}.row strong{font-size:15px}
+footer{flex-direction:column;align-items:start}.title{margin-top:13px}h1{font-size:25px}header img{width:92px}
+}
+details{margin:0 0 14px;background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:12px 18px;scroll-margin:10px}
+summary{cursor:pointer;color:#dae1eb;font-size:14px;font-weight:600}
+summary::marker{color:var(--mint)}
+.options{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin-top:16px}
+.options section{background:#111418;border-radius:10px;padding:15px;min-width:0}
+.options label,.picker label{font-size:14px;display:flex;align-items:center;gap:10px;justify-content:space-between;margin:10px 0}
+.options select,.options input[type=text]{width:61%;background:#21252d;font:inherit;color:inherit;padding:7px;border:1px solid #373e46;border-radius:6px;flex:none}
+.options input[type=text]{cursor:text}
+.options p{font-size:12px;margin-top:11px}
+.options button{width:100%;background:var(--mint);color:#142521}
+#effects{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#effects label{justify-content:start;cursor:pointer;margin:0;gap:4px;font-size:13px}
+#effects input[type=checkbox]{accent-color:var(--mint);width:17px;height:17px;flex:none}
+.picker{margin-bottom:10px}.picker[hidden]{display:none}.picker select{width:auto;max-width:220px}.picker label{margin:0}
+.row strong,.bottom b{overflow-wrap:anywhere}
+@media(max-width:980px){.options{grid-template-columns:1fr}.picker{align-items:start}}
+@media(max-width:500px){.picker select{max-width:165px}.options section{padding:10px}details{padding:10px}}
+</style>
+<header><img src="logo/rindra.svg" alt="rindra"><span>Audio routing · Silent preview</span></header>
+<div class="title"><h1>Where does each sound go?</h1>
+<div class="tabs" role="group" aria-label="Example hardware">
+<button aria-pressed="true">Laptop only</button><button aria-pressed="false">USB interface</button><button aria-pressed="false">Both devices</button>
+</div></div>
+<div class="summary"><p id="help"></p><button id="disconnect" hidden>Disconnect USB</button></div>
+<details id="advanced">
+ <summary>Advanced setup · Custom mixes and effects</summary>
+ <div class="options">
+  <section>
+   <h2>Audio settings</h2>
+   <label>Driver<select id="driver"><option>Automatic</option><option>PipeWire</option><option>JACK</option><option>ALSA</option></select></label>
+   <label>Sample rate<select id="rate"><option>Automatic</option><option>44.1 kHz</option><option>48 kHz</option><option>96 kHz</option></select></label>
+   <label>Buffer<select id="buffer"><option>Automatic</option><option>64 samples</option><option>128 samples</option><option>256 samples</option><option>512 samples</option></select></label>
+   <p>Example preferences. Available settings depend on the driver and hardware.</p>
+  </section>
+  <section>
+   <h2>New mix</h2>
+   <form id="create">
+    <label>Type<select id="kind"><option>Monitor mix</option><option>Output bus</option></select></label>
+    <label>Name<input type="text" id="mixName" placeholder="e.g. Drummer" maxlength="26" required></label>
+    <button type="submit">+ Add mix</button>
+   </form>
+   <p>New mixes start unassigned with all sends off. Each independent stereo feed needs a free output pair.</p>
+  </section>
+  <section>
+   <h2>Built-in effects</h2>
+   <label>Mix<select id="fxMix" aria-label="Effects target"></select></label>
+   <div id="effects"></div>
+   <p>Each mix keeps its own effects. <a href="mixer-effects.html" target="_blank" rel="noopener">Try the silent effects preview ↗</a></p>
+  </section>
+ </div>
+</details>
+<div class="row picker" id="picker" hidden><label>Mix beside Main<select id="side" aria-label="Mix beside Main"></select></label><small id="free"></small></div>
+<div class="panel">
+<div class="grid top">
+<div><h2>Sound sources</h2><small>Choose a destination for each mix.</small></div>
+<div><div class="row"><strong>Main</strong><span class="tag" id="state0"></span></div><select id="out0" aria-label="Main output"></select></div>
+<div><div class="row"><strong id="busTitle">Monitor</strong><span class="tag" id="state1"></span></div><select id="out1" aria-label="Monitor output"></select></div>
+</div>
+<div id="sources"></div>
+<div class="grid bottom" aria-live="polite">
+<div><h2>Output check</h2><small>Active routes in this example</small></div>
+<div><b id="dest0"></b><p id="mix0"></p></div>
+<div><b id="dest1"></b><p id="mix1"></p></div>
+</div>
+</div>
+<footer><span>Example connections only. No audio devices are opened. Try a different setup to keep the mix and change the outputs.</span><a href="rindra.html">Open rack mockup</a></footer>
+<script>
+const $=id=>document.getElementById(id)
+const profiles=[
+ {ports:['Built-in stereo'],dest:[1,0],help:'One stereo pair is available. Speakers and headphones that mirror this pair share the same mix. Unassign Main to audition Monitor instead.'},
+ {ports:['USB 1–2','USB 3–4'],dest:[1,2],help:'Example interface with four inputs and four outputs. Send Main to the console and Monitor to a separate headphone pair.'},
+ {ports:['USB 1–2','USB 3–4','Built-in stereo'],dest:[1,3],help:'Choose USB or laptop outputs for each mix. Test timing across devices before a performance.'}
+]
+const sources=[
+ {name:'Concert Grand',input:'Pianoteq',color:'#65e2bc',enabled:[true,true],level:[-3,-2]},
+ {name:'Studio Strings',input:'Kontakt',color:'#b59aff',enabled:[true,true],level:[-8,-15]},
+ {name:'Microphone',input:'USB input 1 · Mono',color:'#85bcff',enabled:[false,false],level:[-12,-14]},
+ {name:'Guitar',input:'USB input 2 · Mono',color:'#ef91ac',enabled:[false,false],level:[-10,-10]},
+ {name:'Console return',input:'USB inputs 3–4 · Stereo',color:'#ffbd70',enabled:[false,false],level:[0,-10],monitorOnly:true}
+]
+const tabs=document.querySelectorAll('.tabs button')
+const buses=['Main','Monitor']
+const monitor=[false,true]
+const chains=[new Set(),new Set()]
+const visible=()=>[0,secondary]
+let secondary=1
+function mixMenus(){
+ $('picker').hidden=buses.length===2
+ $('side').replaceChildren()
+ $('fxMix').replaceChildren()
+ buses.forEach((name,i)=>{
+  if(i)$('side').add(new Option(name,i))
+  $('fxMix').add(new Option(name,i))
+ })
+ $('side').value=secondary
+}
+function effects(i){
+ $('fxMix').value=i
+ $('effects').replaceChildren()
+ for(const name of ['EQ','Compressor','Reverb','Limiter']){
+  const label=document.createElement('label')
+  const toggle=document.createElement('input')
+  toggle.type='checkbox'
+  toggle.checked=chains[i].has(name)
+  toggle.onchange=()=>toggle.checked?chains[i].add(name):chains[i].delete(name)
+  label.append(toggle,name)
+  $('effects').append(label)
+ }
+}
+$('fxMix').onchange=()=>effects(+$('fxMix').value)
+$('side').onchange=()=>{secondary=+$('side').value;effects(secondary);render()}
+$('mixName').oninput=()=>$('mixName').setCustomValidity('')
+$('create').onsubmit=e=>{
+ e.preventDefault()
+ const field=$('mixName'),name=field.value.trim()
+ if(!name||buses.some(b=>b.toLowerCase()===name.toLowerCase())){
+  field.setCustomValidity('Choose a unique name for this mix.')
+  field.reportValidity()
+  return
+ }
+ secondary=buses.length
+ buses.push(name)
+ monitor.push($('kind').selectedIndex===0)
+ chains.push(new Set())
+ profiles.forEach(p=>p.dest.push(0))
+ sources.forEach(s=>{s.enabled.push(false);s.level.push(-12)})
+ field.value=''
+ mixMenus()
+ effects(secondary)
+ render()
+}
+mixMenus()
+effects(0)
+if(location.hash==='#advanced')$('advanced').open=true
+let profile=0,offline=false
+const available=s=>!s.input.startsWith('USB')||(profile!==0&&!offline)
+const absent=port=>offline&&port.startsWith('USB')
+const db=v=>(v<0?'−'+(-v):v)+' dB'
+function check(){
+ const p=profiles[profile]
+ visible().forEach((i,col)=>{
+  const name=buses[i]
+  const port=p.ports[p.dest[i]-1]
+  const valid=port&&!absent(port)
+  const state=$('state'+col)
+  state.classList.toggle('on',Boolean(valid))
+  state.textContent=!port?'Unassigned':valid?'Assigned':'Missing'
+  $('dest'+col).textContent=name+' · '+(port||'No output')
+  const assigned=sources.filter(s=>s.enabled[i]&&available(s)).map(s=>s.name)
+  $('mix'+col).textContent=!port?'Settings kept. No sound sent.':!valid?'Output missing. No automatic rerouting.':assigned.join(' · ')||'No active sources'
+ })
+}
+function send(s,i){
+ const cell=document.createElement('div')
+ if(s.monitorOnly&&!monitor[i]){
+  cell.innerHTML='<span class="lock">Monitor only</span>'
+  return cell
+ }
+ cell.innerHTML='<div class="send"><button></button><input type="range" min="-60" max="6"><output></output></div>'
+ const box=cell.firstChild,[button,fader,value]=box.children
+ const name=s.name+' to '+buses[i]
+ button.setAttribute('aria-label',name)
+ fader.setAttribute('aria-label',name+' level')
+ fader.value=s.level[i]
+ function update(){
+  const on=s.enabled[i]&&available(s)
+  button.disabled=!available(s)
+  button.setAttribute('aria-pressed',on)
+  button.textContent=button.disabled?'N/A':on?'On':'Off'
+  box.classList.toggle('off',!on)
+  fader.disabled=!on
+  value.textContent=db(s.level[i])
+  fader.setAttribute('aria-valuetext',value.textContent)
+ }
+ button.onclick=()=>{s.enabled[i]=!s.enabled[i];update();check()}
+ fader.oninput=()=>{s.level[i]=+fader.value;update()}
+ update()
+ return cell
+}
+function render(){
+ const p=profiles[profile]
+ tabs.forEach((t,i)=>t.setAttribute('aria-pressed',i===profile))
+ $('help').textContent=offline&&profile!==0?'USB is missing. USB inputs are unavailable. Remaining outputs keep their mix. Reconnect and explicitly restore the interface.':p.help
+ $('disconnect').hidden=profile===0
+ $('disconnect').textContent=offline?'Reconnect and restore USB':'Disconnect USB'
+ $('busTitle').textContent=buses[secondary]
+ const free=p.ports.filter((port,j)=>!absent(port)&&!p.dest.includes(j+1)).length
+ $('free').textContent=free+' free stereo '+(free===1?'pair':'pairs')
+ visible().forEach((i,col)=>{
+  const menu=$('out'+col)
+  menu.setAttribute('aria-label',buses[i]+' output')
+  menu.replaceChildren(new Option('Unassigned',0))
+  p.ports.forEach((port,j)=>{
+   const owner=p.dest.indexOf(j+1)
+   const used=owner>=0&&owner!==i
+   const opt=new Option(port+(absent(port)?' · missing':used?' · '+buses[owner]:''),j+1)
+   opt.disabled=used||absent(port)
+   menu.add(opt)
+  })
+  menu.value=p.dest[i]
+  menu.onchange=()=>{p.dest[i]=+menu.value;render()}
+ })
+ $('sources').replaceChildren()
+ for(const s of sources){
+  const row=document.createElement('div')
+  row.className='grid'
+  row.innerHTML='<div class="track"><div class="label"><i class="color" style="--t:'+s.color+'"></i>'+s.name+'</div><small>'+(available(s)?s.input:'Input unavailable')+'</small></div>'
+  row.append(send(s,0),send(s,secondary))
+  $('sources').append(row)
+ }
+ check()
+}
+tabs.forEach((t,i)=>t.onclick=()=>{profile=i;render()})
+$('disconnect').onclick=()=>{offline=!offline;render()}
+render()
+</script>
+</html>

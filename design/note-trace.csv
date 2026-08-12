@@ -1,0 +1,10 @@
+sample,block,offset,source,input,number,value,destination,output,output_number,output_value
+32,0,32,B,note_on,60,64,bass,note_on,48,64
+120,0,120,A,cc,64,127,piano,cc,64,127
+127,0,127,A,note_on,60,90,piano,note_on,60,90
+128,1,0,session,transpose,,2,,,,
+128,1,0,A,note_on,60,0,piano,note_off,60,0
+160,1,32,A,note_on,60,80,piano,note_on,62,80
+256,2,0,A,cc,64,0,piano,cc,64,0
+303,2,47,A,note_off,60,0,piano,note_off,62,0
+384,3,0,B,note_off,60,0,bass,note_off,48,0

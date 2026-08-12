@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rindra · Interactive design study</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101215;--panel:#16191e;--card:#1c2026;--field:#23272e;--line:#2a2e35;--muted:#a0a8b6;--dim:#8791a1;--mint:#65e2bc;--ink:#eef1f6;--blue:#85bcff;--gold:#f0b86b;--red:#ff9693;--pad:clamp(16px,1.85vw,36px);--left:clamp(210px,16.5vw,266px);--right:clamp(272px,21vw,356px);font:15px/1.35 Inter,"Noto Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg);font-variant-numeric:tabular-nums}
+body,h1,h2,h3,p{margin:0}
+body{min-width:1060px;user-select:none}
+button,select,input{font:inherit;color:inherit;accent-color:var(--mint)}
+button,select{border:0;cursor:pointer;background:none;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0;white-space:nowrap;font-weight:550;transition:background .13s,color .13s}
+button:hover:not(:disabled){background-color:#ffffff0d;color:white}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+svg{display:block;flex-shrink:0}
+.row,.between,.stack,header,footer,nav,.main,.rail,.track,.section,.bus,.brand,.tabs{display:flex;align-items:center}
+.row,.between{gap:10px}
+.between{justify-content:space-between}
+.stack,.rail,.section{flex-direction:column;align-items:stretch}
+.grow{flex:1;min-width:0;min-height:0}
+small,.sub{font-size:13px;font-weight:450;color:var(--muted)}
+.eyebrow{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.45px;color:var(--muted)}
+h1{letter-spacing:-1.15px;font-size:30px;font-weight:650;line-height:1.2}
+h2{font-size:19px;letter-spacing:-.45px;font-weight:620}
+h3{font-size:16px;letter-spacing:-.2px;font-weight:590}
+.mint{color:var(--mint)}
+.line{height:1px;background:var(--line)}
+.sep{height:20px;width:1px;background:var(--line)}
+.mono{font:12px 'Liberation Mono',monospace}
+#frame{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:68px minmax(0,1fr) 36px;height:100dvh;min-height:650px}
+header,footer{padding:0 24px;background:#14171b;justify-content:space-between}
+header{border-bottom:1px solid var(--line);position:relative}
+header .sep{margin:0 9px;height:25px}
+.project{font-size:14px;font-weight:550;color:#c5cbd5}
+nav{position:absolute;left:50%;transform:translateX(-50%);height:100%;gap:9px}
+nav button{height:100%;color:var(--muted);padding:0 19px;position:relative;border-radius:0;gap:10px}
+nav button.current{color:var(--mint)}
+nav .current:after{content:"";height:3px;position:absolute;bottom:-1px;left:7px;right:7px;background:var(--mint);border-radius:3px 3px 0 0}
+.dot{border-radius:100%;width:7px;height:7px;display:inline-block;flex-shrink:0;background:var(--c,var(--mint))}
+.panic{border:1px solid #624040;color:var(--red);background:#291e22;padding:8px 13px;font-size:13px;margin-left:12px}
+footer{border-top:1px solid var(--line);color:var(--muted);font-size:12px;white-space:nowrap}
+footer .row{gap:16px}
+footer .sep{height:13px}
+footer .dot{margin-right:6px}
+.main,.mix,.console,.strips{min-width:0}
+.main{min-height:0;align-items:stretch}
+.rail{width:var(--left);background:var(--panel);border-right:1px solid var(--line);padding:22px 14px 0;flex-shrink:0;gap:20px}
+.tabs{padding:4px;border-radius:10px;background:#0e1014;border:1px solid var(--line);gap:2px}
+.tabs button{flex:1;color:var(--muted);padding:8px 12px;font-size:13px;border-radius:6px}
+.tabs .picked{background:#2b3039;color:white;box-shadow:0 1px 3px #0006}
+.rail>.eyebrow{margin:6px 11px -9px}
+.scroll{overflow:auto;scrollbar-color:#414650 transparent;scrollbar-width:thin}
+.scene{position:relative;width:100%;justify-content:flex-start;gap:12px;padding:0 11px;height:46px;font-size:14px;margin-bottom:3px;font-weight:510;color:#c6ccd6;text-align:left;border:1px solid transparent}
+.scene .mono{color:var(--dim)}
+.scene.selected{background:#1c342f;border-color:#285046;color:var(--mint);font-weight:620}
+.scene.selected .mono{color:inherit}
+.scene .playing{margin-left:auto;color:var(--mint)}
+.song{color:var(--muted);font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;padding:10px 10px 8px}
+.song:not(:first-child){margin-top:14px;border-top:1px solid var(--line);padding-top:20px}
+.devices{margin-top:auto;padding:20px 10px 22px;border-top:1px solid var(--line)}
+.devices a{color:var(--mint);text-decoration:none;font-size:12px;font-weight:560}
+.devices a:hover{text-decoration:underline}
+.device{font-size:14px;margin-top:16px;font-weight:520}
+.device svg{color:var(--muted)}
+.work{padding:0 var(--pad) 20px;display:flex;flex-direction:column;max-width:1480px;margin:auto;height:100%}
+.head{padding:25px 0 21px;gap:8px}
+.head .eyebrow{margin-bottom:6px}
+.primary,.secondary{height:38px;padding:0 15px;font-size:14px;border-radius:8px;font-weight:620}
+.primary{background:var(--mint);color:#0c251e}
+.primary:hover:not(:disabled){background:#89f2d0;color:#0c251e}
+.secondary{background:var(--field);border:1px solid #353a43}
+.square{width:38px;height:38px;padding:0}
+.tracks{display:flex;flex-direction:column;gap:9px;padding:1px 3px 1px 1px;min-height:120px;flex:1}
+.track{background:var(--card);border:1px solid #2c3037;border-radius:12px;gap:clamp(10px,1vw,22px);padding:12px clamp(12px,1.15vw,20px);cursor:pointer;flex:0 1 96px;min-height:clamp(54px,8vh,88px)}
+.track:hover{background:#21262d}
+.track.focus{border-color:var(--c);background:color-mix(in srgb,var(--c) 7%,var(--card))}
+.track.off:not(.focus){background:#171a1f}
+.off .thumb,.off .stripArt{filter:saturate(.56) brightness(.7)}
+.off .name{color:#9ba3b1}
+.track .meta{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin-top:5px;white-space:nowrap}
+.name{font-size:17px;font-weight:620;letter-spacing:-.35px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.thumb{width:clamp(60px,5.9vw,115px);height:100%;max-height:63px;border-radius:7px;overflow:hidden}
+.wave{width:100%;height:100%;display:block}
+.track .level{flex:0 0 31%;gap:12px}
+.track .level span{font-size:13px;width:59px;color:#c9cfda;text-align:right}
+.vol{appearance:none;display:block;margin:0;min-width:0;width:100%;background:transparent;cursor:pointer;height:26px}
+.vol::-webkit-slider-runnable-track{background:linear-gradient(to right,var(--c) var(--p),#414750 var(--p));height:4px;border-radius:5px}
+.vol::-moz-range-track{background:linear-gradient(to right,var(--c) var(--p),#414750 var(--p));height:4px;border-radius:5px}
+.vol::-webkit-slider-thumb{appearance:none;margin-top:-4.5px;height:13px;width:13px;border:none;border-radius:50%;background:#ecf1f6;box-shadow:0 1px 4px #0008}
+.vol::-moz-range-thumb{height:13px;width:13px;border:none;border-radius:50%;background:#ecf1f6;box-shadow:0 1px 4px #0008}
+.off .level{--c:#707785;color:var(--dim)}
+.trackBtn{width:32px;height:32px;color:var(--dim);border:1px solid #353a43;font-size:13px;background:#22262c}
+.trackBtn.on{background:#203b34;color:var(--mint);border-color:#2a564a}
+.trackBtn.muted{color:var(--gold);background:#473629;border-color:#795732}
+.compact .track{flex:0 0 50px;min-height:50px;padding:7px 12px;border-radius:8px}
+.compact .thumb{width:46px}
+.compact .name{font-size:14px}
+.compact .info{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.compact .meta{margin:0;font-size:12px}
+.compact .source{display:none}
+.compact .level{flex-basis:27%}
+.keybox{border:1px solid var(--line);background:var(--panel);border-radius:12px;margin-top:16px;padding:14px 18px 16px}
+.keybox .between{margin-bottom:13px}
+.keybox h3{font-size:15px}
+.smallselect{gap:7px;font-size:13px;color:#cad1da}
+select{appearance:none;background:var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23b5bcc9' stroke-width='1.6'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 10px center / 15px;border:1px solid #353a43;padding:8px 30px 8px 10px;font-weight:500}
+.smallselect select{padding:3px 20px 3px 0;background-color:transparent;background-position:right center;border:none}
+.zone{height:20px;margin:4px 0 0;position:relative}
+.zone button{position:absolute;display:flex;justify-content:start;background:color-mix(in srgb,var(--c) 18%,var(--bg));color:var(--c);border-radius:4px;border-inline:2px solid var(--c);padding:0 8px;height:100%;font-size:11px;overflow:hidden}
+.zone button:hover{background:color-mix(in srgb,var(--c) 31%,var(--bg))}
+.zones{max-height:94px;overflow:auto;scrollbar-width:thin}
+.keys{margin-top:8px;height:clamp(55px,8vh,92px);position:relative;display:flex;background:#0c0f11;border-radius:4px;overflow:hidden}
+.white{flex:1;background:linear-gradient(#c5cbd5,#f1f3f5);border-right:1px solid #474e59;border-bottom:3px solid #9ca5b6;border-radius:0 0 3px 3px;display:flex;justify-content:center;align-items:end;color:#434c5b;padding-bottom:3px;font:600 9px system-ui}
+.black{position:absolute;height:60%;background:linear-gradient(#090b0d,#20242a);border:1px solid #080a0e;box-shadow:inset 0 -3px #3b4149,0 2px 2px #0005;border-radius:0 0 2px 2px}
+.inspector{width:var(--right);flex-shrink:0;border-left:1px solid var(--line);background:var(--panel);padding:0 clamp(18px,1.65vw,30px);font-size:14px}
+.inspector .part{padding:18px 0;border-bottom:1px solid var(--line);gap:13px;display:flex;flex-direction:column}
+.inspector .part:last-child{border:0}
+.inspector h2{font-size:21px;margin:0 0 3px}
+.inspector .eyebrow{display:flex;align-items:center;gap:9px}
+.inspector select{height:36px;font-size:13px}
+.inspector label{color:#c4ccd6}
+.inspector .field{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.field label{display:flex;flex-direction:column;gap:8px;font-size:13px}
+.inspector .stepper{display:flex;align-items:center;gap:10px;background:#21252b;border:1px solid #333841;border-radius:7px}
+.stepper button{width:30px;height:31px;color:var(--muted)}
+.stepper span{width:24px;text-align:center}
+.switch{height:21px;width:37px;border-radius:14px;background:#3e4550;position:relative}
+.switch:before{content:"";position:absolute;height:15px;width:15px;left:3px;background:#eee;border-radius:50%}
+.switch.on,.switch.on:hover{background:var(--mint)}
+.switch.on:before{left:19px;background:#12362b}
+.plot{background:#101318;border-radius:8px;padding:12px 13px 7px;border:1px solid var(--line)}
+.plot svg{width:100%;height:clamp(75px,11vh,150px);overflow:visible}
+.plot .mono{font-size:11px;margin-top:7px;color:var(--muted)}
+.badge{font-size:11px;font-weight:570;color:var(--muted);padding:3px 7px;border-radius:5px;background:#292d35}
+.mix,.live{padding:0 var(--pad) 24px;width:100%;max-width:1900px;margin:0 auto}
+.mix .head{padding-bottom:18px}
+.mix .study{font-size:14px;color:var(--c);text-decoration:none;padding:11px 12px;white-space:nowrap}
+.mix .study:hover{text-decoration:underline}
+.busSwitch button{padding:11px 22px;font-size:15px}
+.busSwitch .picked{background:color-mix(in srgb,var(--c) 15%,#16191e);color:var(--c)}
+.mix .notice{display:flex;align-items:center;gap:11px;margin-bottom:18px;color:#bfc7d1;font-size:14px}
+.mix .notice svg{color:var(--c)}
+.console{gap:12px;display:flex;min-height:0;flex:1}
+.strips{display:flex;gap:10px;overflow-x:auto;flex:1;scrollbar-width:thin}
+.strip{flex:1;min-width:124px;border:1px solid var(--line);background:var(--panel);border-radius:11px;display:flex;align-items:center;flex-direction:column;gap:12px;padding:17px 9px;position:relative}
+.stripArt{height:42px;width:74px;border-radius:7px;overflow:hidden}
+.strip h3{font-size:clamp(14px,1.12vw,18px);margin-bottom:3px;text-align:center;white-space:nowrap}
+.strip .sub{text-align:center;font-size:12px}
+.strip .chip{font-size:11px;letter-spacing:.45px;color:var(--c);font-weight:600}
+.strip.off .channel{opacity:.4}
+.channel{display:flex;align-items:stretch;flex:1;justify-content:center;width:96px;padding:12px 0 8px;gap:12px;min-height:80px}
+.scale{width:24px;position:relative;margin:13px 0}
+.tick{position:absolute;right:0;transform:translateY(50%);font:11px 'Liberation Mono',monospace;color:#9ca5b2;white-space:nowrap}
+.tick:after{content:"";display:inline-block;vertical-align:middle;width:6px;height:1px;background:#515966;margin-left:4px}
+.fader{writing-mode:vertical-lr;direction:rtl;width:36px;appearance:none;cursor:ns-resize;margin:0;background:transparent;min-height:0}
+.fader::-webkit-slider-runnable-track{width:6px;border-radius:3px;background:#07090c;box-shadow:0 1px 1px #ffffff26}
+.fader::-moz-range-track{width:6px;border-radius:3px;background:#07090c;box-shadow:0 1px 1px #ffffff26}
+.fader::-webkit-slider-thumb{appearance:none;margin-left:-14px;width:34px;height:26px;border:1px solid #070709;border-radius:5px;background:linear-gradient(#666f7e,#3b424d 43%,var(--c) 46% 54%,#353c45 57%,#535b68);box-shadow:0 2px 4px #0009}
+.fader::-moz-range-thumb{width:34px;height:26px;border:1px solid #070709;border-radius:5px;background:linear-gradient(#666f7e,#3b424d 43%,var(--c) 46% 54%,#353c45 57%,#535b68)}
+.meters{margin:12px 0;display:flex;gap:3px}
+.meter{width:5px;background:#292f36;display:flex;align-items:end;mask:repeating-linear-gradient(0deg,#000 0 4px,transparent 4px 6px)}
+.meter i{background:linear-gradient(var(--mint),#35a488);width:100%}
+.reading{font-size:15px;color:var(--c);font-weight:600}
+.strip .trackBtn{width:80%;max-width:130px;padding:0 12px;flex-shrink:0;color:#c5cbd7;letter-spacing:.3px}
+.strip .trackBtn.muted{color:var(--gold)}
+.strip.special{background:color-mix(in srgb,var(--c) 5%,var(--panel));border-color:color-mix(in srgb,var(--c) 25%,var(--panel));flex:0 0 clamp(148px,13vw,240px)}
+.symbol{display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 10%,var(--panel));width:42px;height:42px;border-radius:12px}
+.live{gap:clamp(14px,2.4vh,28px);display:flex;flex-direction:column;padding-top:var(--pad)}
+.hero{isolation:isolate;overflow:hidden;position:relative;border-radius:18px;border:1px solid #335248;background:#172b29;padding:clamp(25px,3vw,60px);flex:1;min-height:170px;display:flex;flex-direction:column;justify-content:center;gap:16px}
+.hero .wave,.hero:after{position:absolute;inset:0;z-index:-2}
+.hero:after{content:"";background:linear-gradient(90deg,#112421 0%,#112421cc 36%,transparent 84%);z-index:-1}
+.hero .eyebrow{color:var(--mint);font-size:14px;letter-spacing:2px}
+.hero h1{font-size:clamp(44px,5.4vw,90px);letter-spacing:-.045em;line-height:1.08}
+.hero .row{font-size:18px;color:#d2dfdf;gap:14px}
+.liveCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;overflow:auto;scrollbar-width:thin}
+.liveCard{padding:20px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.liveCard h2{font-size:clamp(16px,1.45vw,26px)}
+.liveCard .level,.masters .level{display:flex;align-items:center;gap:14px;margin-top:14px;font-size:14px}
+.liveCard .level span,.masters .level span{min-width:59px;text-align:right}
+.masters{gap:clamp(24px,4vw,90px);padding:0 4px;flex:1}
+.masters .row{flex:1;max-width:50%;gap:14px;font-size:15px;font-weight:550;white-space:nowrap}
+.masters .level{margin:0;flex:1}
+.step{width:50%;height:clamp(56px,8.2vh,88px);font-size:18px;gap:20px;border-radius:11px;justify-content:space-between;padding:0 24px}
+.step .row{gap:14px}
+.step small{color:inherit;font-size:15px;opacity:.85}
+dialog{background:var(--panel);color:var(--ink);border:1px solid #3c434d;padding:22px;border-radius:15px;width:470px;max-height:85vh}
+dialog::backdrop{background:#07090bbd}
+dialog p{margin:14px 0;line-height:1.6;color:#bdc5d2}
+.recallBar{gap:15px;font-size:13px;color:var(--muted)}
+.recallBar select,.recallBar button{height:33px;font-size:13px;padding-block:4px;color:var(--ink)}
+.recallBar select{min-width:72px;color:var(--mint);margin-left:5px}
+.recallForm label{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:14px 0}
+.recallForm input{width:19px;height:19px;accent-color:var(--mint)}
+.recallForm small{display:block;margin-bottom:18px}
+.recallForm a{color:var(--mint);font-size:13px}
+.option{background:var(--card);width:100%;text-align:left;justify-content:start;padding:11px;margin-top:8px;gap:14px}
+.option .thumb{width:56px;height:36px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:52px;color:var(--ink);border:1px solid #545c68;background:#252932;box-shadow:0 5px 24px #0008;padding:12px 22px;border-radius:10px;pointer-events:none}
+@media(max-width:1360px){.scene{font-size:13px;gap:8px;padding:0 9px}}
+@media(max-width:1230px){
+:root{--left:198px;--right:249px;--pad:14px}
+.rail{padding:18px 9px 0}.inspector{padding:0 15px}.scene{font-size:13px;gap:8px}
+.track{padding:11px;gap:9px}.track .meta{font-size:12px;gap:5px}.name{font-size:15px}.track .level{flex-basis:27%;gap:6px}.track .level span{font-size:12px}.track .row{gap:6px}
+.track .thumb{width:54px;height:43px}.compact .track .thumb{height:34px;width:38px}.inspector .part{gap:13px}.trackBtn{width:30px;height:30px}.head h1{font-size:25px}
+.compact .meta{display:none}
+.strip{min-width:116px}.strip h3{font-size:13px}.strips,.console{gap:6px}
+}
+@media(max-height:840px){
+#frame{grid-template-rows:60px minmax(0,1fr) 32px}
+.rail{gap:14px;padding-top:15px}.scene{height:39px}.devices{padding:14px 10px}.device{margin-top:11px}
+.head{padding:16px 0 15px}.head .eyebrow{margin-bottom:3px}.track{flex-basis:clamp(58px,8.95vh,75px);padding-block:8px}.tracks{gap:7px}
+.keybox{margin-top:12px;padding:9px 14px 11px}.zone{height:17px}.keys{height:clamp(42px,7.2vh,65px)}.keybox .between{margin-bottom:6px}
+.inspector .part{gap:10px;padding:14px 0}.plot svg{height:68px}.inspector h2{font-size:19px}
+.inspector select{height:32px;padding-block:4px}.field label{gap:5px}.work{padding-bottom:14px}
+.strip{gap:8px;padding:12px 7px}.liveCard{padding:13px 15px}.live{gap:15px}
+.live,.mix{padding-bottom:14px}.live{padding-top:16px}
+}
+@media(max-height:720px){
+.rail{gap:12px}.inspector .part{gap:8px;padding-block:10px}.inspector{font-size:13px}.plot svg{height:55px}
+.head{padding-block:12px}.head h1{font-size:25px}.keys{height:42px}.keybox{padding-block:7px}.scene{height:35px}.zones{max-height:64px}
+}
+@media(max-height:875px) and (min-height:841px){.inspector .part{gap:11px;padding-block:15px}}
+@media(max-height:765px) and (min-height:721px){.inspector .part{gap:9px;padding-block:11px}}
+@media(max-height:695px){.tracks{gap:5px}.inspector .part{padding-block:8px;gap:6px}.plot svg{height:42px}.inspector .secondary{height:30px}.inspector select{height:29px}.inspector h2{font-size:17px}}
+.live .step{gap:10px}
+.liveCards .row{white-space:normal}
+.hero h1{line-height:1.16}
+.liveCards.multiple{gap:10px}
+.multiple .liveCard{padding:10px 14px}
+.multiple .level{margin-top:4px}
+.multiple h2{font-size:clamp(15px,1.28vw,21px)}
+.pager{display:flex;align-items:center;gap:10px;margin-left:auto;font-size:13px;color:var(--muted)}
+.pager button{height:30px;width:35px}
+@media(max-height:790px){.multiple .liveCard{padding-block:5px}.multiple .level{margin-top:0}.multiple .trackBtn{height:26px}}
+@media(max-height:715px){.hero{min-height:140px;gap:6px;padding:20px 32px}.hero h1{font-size:50px}.live{gap:12px}}
+</style>
+<link rel="stylesheet" href="velocity-editor.css">
+<div id="frame"></div>
+<dialog id="dialog"></dialog>
+<dialog id="velocity-editor" aria-labelledby="velocity-title"></dialog>
+<script src="velocity.js"></script>
+<script src="velocity-editor.js"></script>
+<div id="toast" hidden role="status"></div>
+<script>
+// Offline visual study. Sample controls and meters have no audio or device connections.
+const $=s=>document.querySelector(s),frame=$('#frame'),modal=$('#dialog')
+const icons={
+rack:'M4 3h16q2 0 2 2v3q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM4 14h16q2 0 2 2v3q0 2-2 2H4q-2 0-2-2v-3q0-2 2-2ZM6 6.5h.6M6 17.5h.6M15 6.5h3M15 17.5h3',
+mixer:'M5 3v10m0 4v4M12 3v4m0 4v10M19 3v8m0 4v6M2.5 13h5v4h-5zM9.5 7h5v4h-5zM16.5 11h5v4h-5z',
+live:'M2 10v4m4-9v14m4-11v8m4-14v20m4-16v12m4-8v4',
+panic:'M8 3h8l5 5v8l-5 5H8l-5-5V8ZM12 8v5m0 3h.01',
+keys:'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM7 4v16M12 4v16M17 4v16M6 5v7h2V5m8 0v7h2V5',
+plus:'M5 12h14M12 5v14',minus:'M5 12h14',compact:'M3 5h18M3 10h18M3 15h18M3 20h18',normal:'M3 4h18v6H3zM3 14h18v6H3z',
+power:'M12 2v10M6 5.5a9 9 0 1 0 12 0',open:'M13 4h7v7M20 4 10 14M10 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-5',
+note:'M9 17V5l11-2v12M9 9l11-2M9 17a3.5 2.8 0 1 1-7 1 3.5 2.8 0 1 1 7-1m11-2a3.5 2.8 0 1 1-7 1 3.5 2.8 0 1 1 7-1',
+headphones:'M3 15v-3a9 9 0 1 1 18 0v3M3 14a2 2 0 0 1 2-2h3v9H5a2 2 0 0 1-2-2ZM21 14a2 2 0 0 0-2-2h-3v9h3a2 2 0 0 0 2-2Z',
+speaker:'M11 5 6 9H3v6h3l5 4ZM15 9q3 3 0 6M18 5q7 7 0 14',
+return:'M3 10h13a5 5 0 0 1 0 10h-4M9 4l-6 6 6 6',
+right:'M4 12h16m-7-7 7 7-7 7',left:'M20 12H4m7-7-7 7 7 7',close:'M5 5l14 14M19 5 5 19',
+info:'M12 22a10 10 0 1 0 0-20 10 10 0 1 0 0 20M12 11v5m0-9v.2',
+lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5ZM12 14v3',
+check:'M4 12l5 5L20 6'}
+const icon=(name,n=18)=>`<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[name]}"/></svg>`
+// Approved wordmark embedded for offline viewing.
+const logo=`<svg xmlns="http://www.w3.org/2000/svg" width="110" height="36" viewBox="-6 -47 480 155" role="img" aria-labelledby="title desc">
+  <title id="title">rindra</title>
+  <desc id="desc">The word rindra on one line. Four ivory keys form the first three letters. Two black keys rise from their baseline.</desc>
+  <g id="rin" fill="#f0f3f6">
+    <path id="r" d="M0 98V2Q0 0 2 0H23Q25 0 25 2V9Q29 0 36 0H44Q46 0 46 2V26Q46 28 44 28H29Q27 28 27 30V98Q27 100 25 100H2Q0 100 0 98Z"/>
+    <path id="i" d="M51 2Q51 0 53 0H80Q82 0 82 2V98Q82 100 80 100H57Q55 100 55 98V30Q55 28 53 28Q51 28 51 26Z"/>
+    <circle id="dot" cx="68.5" cy="-26" r="15" fill="#65e2bc"/>
+    <g id="n">
+      <path d="M89 98V2Q89 0 91 0H125.5Q127.5 0 127.5 2V26Q127.5 28 125.5 28H118Q116 28 116 30V98Q116 100 114 100H91Q89 100 89 98Z"/>
+      <path d="M132.5 2Q132.5 0 134.5 0H159Q171 0 171 12V98Q171 100 169 100H146Q144 100 144 98V30Q144 28 142 28H134.5Q132.5 28 132.5 26Z"/>
+    </g>
+    <!-- All six keys end at y=100. The black key bevels face up. -->
+    <g id="black-keys">
+      <g id="under-r" transform="translate(30 0)">
+        <path fill="#07090e" d="M0 100V34Q0 30 4 30H18Q22 30 22 34V100Z"/>
+        <path fill="#2d3541" d="M1.5 100V38L3 33H19L20.5 38V100Z"/>
+        <path fill="#677485" d="M1.5 38L2.7 33Q3 32 4 32H18Q19 32 19.3 33L20.5 38Z"/>
+      </g>
+      <g id="under-n" transform="translate(119 0)">
+        <path fill="#07090e" d="M0 100V34Q0 30 4 30H18Q22 30 22 34V100Z"/>
+        <path fill="#2d3541" d="M1.5 100V38L3 33H19L20.5 38V100Z"/>
+        <path fill="#677485" d="M1.5 38L2.7 33Q3 32 4 32H18Q19 32 19.3 33L20.5 38Z"/>
+      </g>
+    </g>
+  </g>
+  <g id="dra" fill="#65e2bc" fill-rule="evenodd" transform="translate(180 0)">
+    <path id="d" d="M76 -35Q76 -38 79 -38H101Q104 -38 104 -35V97Q104 100 101 100H80Q77 100 77 97V88Q66 102 46 102C19 102 0 80 0 50S19 -2 46 -2Q65 -2 76 11ZM76 50C76 34 66 23 52 23S28 34 28 50 38 77 52 77 76 66 76 50Z"/>
+    <path id="second-r" transform="translate(116 0)" d="M0 97V3Q0 0 3 0H24Q27 0 27 3V17Q35 0 55 0Q58 0 58 3V24Q58 27 55 27H53Q28 27 28 55V97Q28 100 25 100H3Q0 100 0 97Z"/>
+    <path id="a" transform="translate(184 0)" d="M76 11V3Q76 0 79 0H101Q104 0 104 3V97Q104 100 101 100H80Q77 100 77 97V88Q66 102 46 102C19 102 0 80 0 50S19 -2 46 -2Q65 -2 76 11ZM76 50C76 34 66 23 52 23S28 34 28 50 38 77 52 77 76 66 76 50Z"/>
+  </g>
+</svg>`
+let serial=0
+function wave(c,seed,big=false){
+ const id='w'+serial++,lines=big?54:23
+ let paths=''
+ for(let j=0;j<lines;j++){
+  const f=j/lines, points=[]
+  for(let x=0;x<=100;x+=big?1:2){
+   const y=30+14*Math.sin(x*.065+seed*1.6+f*3.8)+8*Math.cos(x*.11-seed*.8+f*1.9)+12*(f-.5)
+   points.push(x+','+y.toFixed(1))
+  }
+  paths+='<polyline fill="none" stroke="'+c+'" stroke-opacity="'+(.26+.6*(1-j%4/4))+'" stroke-width="'+(big?.85:.75)+'" vector-effect="non-scaling-stroke" points="'+points.join(' ')+'"/>'
+ }
+ return `<svg class="wave" viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x2="1" y2=".85"><stop stop-color="${c}" stop-opacity=".4"/><stop offset="1" stop-color="${c}" stop-opacity=".08"/></linearGradient></defs><rect width="100" height="60" fill="#0b1119"/><rect width="100" height="60" fill="url(#${id})"/>${paths}</svg>`
+}
+
+const palette=['#62e1bd','#b59aff','#75bbff','#ffb667','#f18c9e','#e8d875']
+const boards=['Stage 88','Upper 61'],modes=['Free play','Setlist'],mixes=['Main','Headphones']
+const library=[
+ ['Concert Grand','Pianoteq',0,21,108,-3,-2],
+ ['Studio Strings','Kontakt',0,48,108,-9,-11],
+ ['Warm Pad','Kontakt',0,36,96,-15,-18],
+ ['Tonewheel B3','Organ',1,36,96,-5,-6],
+ ['Electric Bass','Kontakt',1,36,59,-8,-7],
+ ['Felt Piano','Pianoteq',0,21,108,-4,-4],
+ ['Soft Brass','Kontakt',1,36,96,-7,-10],
+ ['Choir','Kontakt',0,48,96,-10,-13],
+ ['Upright Bass','Kontakt',0,21,47,-8,-9],
+ ['Electric Piano','Pianoteq',1,36,96,-4,-5],
+ ['Bright Lead','Synth',1,60,96,-7,-7],
+ ['Clavinet','Pianoteq',1,36,96,-5,-5],
+ ['Analog Pad','Synth',0,48,96,-14,-13],
+ ['Woodwinds','Kontakt',1,36,96,-9,-11],
+ ['Percussion','Kontakt',1,36,96,-6,-6]]
+const scenes=[['Grand Piano',[0]],['Piano & Strings',[0,1,2]],['Soft Pad',[2]],['Sunday Organ',[3]],['Piano & Bass',[0,4]],['String Ensemble',[1,2]],['Organ & Bass',[3,4]],['Full Band',[0,1,2,3,4]]]
+const songs=[['First Light',[0,1,5]],['Open Skies',[2,4,7]],['Home Again',[3,6]]]
+const order=()=>mode?songs.flatMap(s=>s[1]):scenes.map((_,i)=>i)
+const num=n=>String(n+1).padStart(2,'0')
+const names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B']
+const note=n=>names[n%12]+(Math.floor(n/12)-1)
+const range=(a,b)=>Array.from({length:b-a+1},(_,k)=>a+k)
+const db=n=>(n===-60?'−∞':n>0?'+'+n:n.toString().replace('-','−'))+' dB'
+const pct=n=>((n+60)/66*100)+'%'
+let liveBank=0,mixerBank=0,page=location.hash==='#live'?'Live':'Rack',mode=0,scene=1,bus=0,focus=1,keyboard=0,compact=false,timer
+const recall=scenes.map(()=>({keepFaders:true,keepTranspose:false,start:0,live:0}))
+const shiftLabels=range(-12,12).map(n=>n>0?'+'+n:String(n))
+const master=[{v:0,m:false},{v:-6,m:false}],ext={v:-8,m:false}
+const monitors=library.map(a=>({v:a[6],m:false}))
+const racks=scenes.map((s,j)=>library.slice(0,5).map((a,i)=>make(i,s[1].includes(i),j)))
+function make(i,on,j){
+ const [name,plugin,k,lo,hi,v]=library[i]
+ const savedLevel=j===0&&i===0?0:v
+ const min=i===1?(j===1?80:40):1
+ return {name,plugin,k,lo,hi,v:savedLevel,savedLevel,i,c:palette[i%6],on,m:false,channel:0,min,max:127,curve:0,gradual:true,full:min+30,fixed:96,transpose:0,pedal:true}
+}
+// Two-keyboard example from the scene change storyboard.
+Object.assign(racks[6][3], {k:0,pedal:false})
+const rack=()=>racks[scene]
+const active=()=>rack().filter(t=>t.on)
+const current=()=>rack()[focus]
+function pick(n){
+ if(n!==scene){
+  const settings=recall[scene]
+  if(!settings.keepFaders)rack().forEach(t=>t.v=t.savedLevel)
+  if(!settings.keepTranspose)settings.live=settings.start
+ }
+ liveBank=0;scene=n;focus=active()[0]?.i??0;keyboard=current().k;render()
+}
+function select(label,options,index,action){
+ return `<select aria-label="${label}" onchange="${action}">${options.map((s,i)=>`<option ${index===i?'selected':''}>${s}</option>`).join('')}</select>`
+}
+function tabs(labels,index,action,icons=[]){
+ return `<div class="tabs">${labels.map((l,i)=>`<button class="${i===index?'picked':''}" aria-pressed="${i===index}" onclick="${action.replace('@',i)}">${icons[i]?icon(icons[i]):''}${l}</button>`).join('')}</div>`
+}
+function slider(ref,value,label,vertical=false){
+ return `<input type="range" aria-label="${label}" aria-valuetext="${db(value)}" min="-60" max="6" value="${value}" class="${vertical?'fader':'vol grow'}" style="--p:${pct(value)}" oninput="${ref}.v=+this.value;move(this)" >`
+}
+function move(el){
+ const v=+el.value
+ el.style.setProperty('--p',pct(v))
+ el.setAttribute('aria-valuetext',db(v))
+ el.closest('.strip,.level').querySelector('.reading,span').textContent=db(v)
+ if(el.classList.contains('fader')) meters(el.closest('.strip'),v)
+}
+const level=(ref,value,label)=>`<div class="level row">${slider(ref,value,label)}<span>${db(value)}</span></div>`
+function mute(ref,t,name,wide=false){
+ return `<button class="trackBtn ${t.m?'muted':''}" title="${t.m?'Unmute':'Mute'} ${name}" aria-label="Mute ${name}" aria-pressed="${t.m}" onclick="${ref}.m=!${ref}.m;render()">${wide?t.m?'Muted':'Mute':'M'}</button>`
+}
+function nav(){
+ return `<header><div class="row"><div class="brand">${logo}</div><div class="sep"></div><span class="project">Sunday Session</span></div>
+ <nav>${['Rack','Mixer','Live'].map(n=>`<button class="${n===page?'current':''}" onclick="page='${n}';render()">${icon(n.toLowerCase(),19)}${n}</button>`).join('')}</nav>
+ <div class="row"><span class="dot"></span><span class="sub">Audio ready</span><button class="panic" onclick="toast('MIDI panic · Release all notes and sustain (preview)')">${icon('panic',16)} Panic</button></div></header>`
+}
+const footer=()=>`<footer><div class="row"><a class="mint" href="first-sound.html" target="_blank" rel="noopener">First setup ↗</a><div class="sep"></div><span>Preview · No audio or MIDI connected</span></div><div class="row"><span>PipeWire</span><span>48 kHz</span><span>128 samples</span><div class="sep"></div><span>DSP 12%</span><span>0 xruns</span></div></footer>`
+function rail(){
+ const item=i=>`<button class="scene ${scene===i?'selected':''}" onclick="pick(${i})"><span class="mono">${num(order().indexOf(i))}</span>${scenes[i][0]}${scene===i?'<span class="playing">'+icon('live',16)+'</span>':''}</button>`
+ return `<aside class="rail">${tabs(modes,mode,'mode=@;render()')}
+ <div class="eyebrow between">${mode?'Songs':'Scenes'}<span>${mode?'03':'08'}</span></div>
+ <div class="grow scroll list">${mode?songs.map(([title,ids])=>`<div class="song">${icon('note',15)}${title}</div>${ids.map(item).join('')}`).join(''):order().map(item).join('')}</div>
+ <div class="devices"><div class="between"><div class="eyebrow">MIDI inputs</div><a href="midi-learn.html" aria-label="MIDI Learn" target="_blank" rel="noopener">Learn ↗</a></div>${boards.map(k=>`<div class="between device"><div class="row">${icon('keys')}${k}</div><i class="dot"></i></div>`).join('')}</div></aside>`
+}
+function track(t){
+ const {i,name,plugin,c,k,v,on}=t,ref='rack()['+i+']'
+ return `<div class="track ${focus===i?'focus':''} ${on?'':'off'}" style="--c:${c}" onclick="if(!event.target.closest('button,input,.level')) inspect(${i})">
+ <div class="thumb">${wave(c,i)}</div>
+ <div class="info grow"><button class="name" onclick="inspect(${i})">${name}</button>
+ <div class="meta"><span class="source">${plugin} &nbsp;·</span>${icon('keys',15)} ${boards[k]}</div></div>
+ ${level(ref,v,name+' main level')}
+ <div class="row">${mute(ref,t,name)}<button title="${on?'Disable':'Enable'} ${name} in this scene" aria-label="Enable ${name}" aria-pressed="${on}" class="trackBtn ${on?'on':''}" onclick="${ref}.on=!${ref}.on;render()">${icon('power',16)}</button></div></div>`
+}
+function inspect(i){focus=i;keyboard=current().k;render()}
+function zones(){
+ const low=keyboard?36:21,high=keyboard?96:108,notes=range(low,high)
+ const white=n=>!note(n).includes('♯'),count=notes.filter(white).length
+ const edge=n=>notes.filter(x=>x<n&&white(x)).length*100/count
+ const layers=active().filter(t=>t.k===keyboard)
+ return `<div class="keybox">
+ <div class="between"><h3>Key zones</h3><div class="row smallselect">${icon('keys',16)}${select('Show key zones for',boards,keyboard,'keyboard=this.selectedIndex;render()')}</div></div>
+ <div class="zones">${layers.map(t=>`<div class="zone"><button style="--c:${t.c};left:${edge(t.lo)}%;width:${Math.max(.9,edge(t.hi+1)-edge(t.lo))}%" title="${t.name} · ${note(t.lo)} – ${note(t.hi)}" onclick="inspect(${t.i})">${t.name}</button></div>`).join('')||'<small>No layers enabled on this keyboard</small>'}</div>
+ <div class="keys">${notes.map(n=>white(n)?`<div class="white">${n%12===0?note(n):''}</div>`:`<div class="black" style="left:${edge(n)-32/count}%;width:${64/count}%"></div>`).join('')}</div></div>`
+}
+function rackView(){
+ return `${rail()}<section class="work grow"><div class="between head"><div><div class="eyebrow">Scene ${num(order().indexOf(scene))}</div><h1>${scenes[scene][0]}</h1></div>
+ <div class="row"><button class="square secondary" title="${compact?'Comfortable':'Compact'} rows" aria-label="Compact rows" aria-pressed="${compact}" onclick="compact=!compact;render()">${icon(compact?'normal':'compact')}</button>
+ <button class="primary" onclick="add()">${icon('plus',17)} Add instrument</button></div></div>
+ <div class="tracks scroll ${compact?'compact':''}">${rack().map(track).join('')}</div>${zones()}</section>${inspector()}`
+}
+function board(k){
+ const t=current();t.k=k;keyboard=k
+ t.lo=Math.max(t.lo,k?36:21);t.hi=Math.min(t.hi,k?96:108)
+ if(t.hi<t.lo){t.lo=36;t.hi=96}
+ render()
+}
+function inspector(){
+ const t=current(),first=t.k?36:21,last=t.k?96:108
+ return `<aside class="inspector scroll" style="--c:${t.c}"><div class="part">
+ <div class="eyebrow"><span class="dot"></span>Instrument ${num(t.i)}</div>
+ <div class="between"><div><h2>${t.name}</h2><span class="sub">${t.plugin}</span></div><span class="badge">VST3</span></div>
+ <button class="secondary" onclick="plugin()">${icon('open',16)} Open plugin</button></div>
+ <div class="part"><div class="eyebrow">MIDI input</div>
+ <div class="field"><label>Keyboard${select('Keyboard',boards,t.k,'board(this.selectedIndex)')}</label>
+ <label>Channel${select('Channel',['All',...range(1,16)],t.channel,'current().channel=this.selectedIndex')}</label></div>
+ <div class="field"><label>Lowest key${select('Lowest key',range(first,t.hi).map(note),t.lo-first,'current().lo='+first+'+this.selectedIndex;render()')}</label>
+ <label>Highest key${select('Highest key',range(t.lo,last).map(note),t.hi-t.lo,'current().hi=current().lo+this.selectedIndex;render()')}</label></div>
+ <div class="between"><label>Transpose</label><div class="stepper"><button aria-label="Transpose down" onclick="current().transpose--;render()" ${t.transpose<=-24?'disabled':''}>${icon('minus',15)}</button><span>${t.transpose}</span><button aria-label="Transpose up" onclick="current().transpose++;render()" ${t.transpose>=24?'disabled':''}>${icon('plus',15)}</button></div></div>
+ <div class="between"><label>Sustain pedal</label><button role="switch" aria-label="Sustain pedal" aria-checked="${t.pedal}" class="switch ${t.pedal?'on':''}" onclick="current().pedal=!current().pedal;render()"></button></div></div>
+ <div class="part"><div class="between"><div class="eyebrow">Velocity</div><button class="editVelocity" onclick="velocityEditor()">Edit response ${icon('open',13)}</button></div>
+ <div class="field"><label>Minimum${select('Minimum velocity',range(1,t.max),t.min-1,'Velocity.setRange(current(),+this.value,current().max);render()')}</label>
+ <label>Maximum${select('Maximum velocity',range(t.min,127),t.max-t.min,'Velocity.setRange(current(),current().min,+this.value);render()')}</label></div>
+ <div class="between"><label>Curve</label>${select('Velocity curve',Velocity.curves,t.curve,'current().curve=this.selectedIndex;render()')}</div>
+ <button class="plot" aria-label="Open velocity editor for ${t.name}" onclick="velocityEditor()">${Velocity.mini(t)}
+ <span class="between mono"><span>1</span><span>${Velocity.ramp(t)?'Gradual · '+t.min+'–'+t.full:t.curve===3?'Fixed · '+t.fixed:'Range · '+t.min+'–'+t.max}</span><span>127</span></span></button></div></aside>`
+}
+
+
+function strip(t,type='track'){
+ const special=type!=='track',out=type==='master'
+ const ref=out?'master[bus]':special?'ext':bus?'monitors['+t.i+']':'rack()['+t.i+']'
+ const state=out?master[bus]:special?ext:bus?monitors[t.i]:t
+ const name=out?mixes[bus]:special?'Console return':t.name
+ const color=out?bus?'var(--blue)':'var(--mint)':special?'var(--gold)':t.c
+ const s=out?bus?'Outputs 3–4':'Outputs 1–2':special?'Inputs 1–2':boards[t.k]
+ const logo=special?`<div class="symbol">${icon(out?bus?'headphones':'speaker':'return',23)}</div>`:`<div class="stripArt">${wave(color,t.i)}</div>`
+ const tag=out?'MASTER':special?'MONITOR ONLY':t.on?'LAYER '+num(t.i):'STANDBY'
+ return `<div class="strip ${special?'special':''} ${!special&&!t.on?'off':''}" style="--c:${color}">
+ ${logo}<div><h3>${name}</h3><div class="sub">${s}</div></div><div class="chip">${tag}</div><div class="line" style="width:85%"></div>
+ <div class="channel"><div class="scale">${[6,0,-6,-12,-18,-24,-36,-48,-60].map(x=>`<div class="tick" style="bottom:${pct(x)}">${db(x).slice(0,-3)}</div>`).join('')}</div>
+ ${slider(ref,state.v,name+' '+mixes[bus]+' level',true)}
+ <div class="meters" data-silent="${state.m||(!special&&!t.on)}"><div class="meter"><i></i></div><div class="meter"><i></i></div></div></div>
+ <div class="reading">${db(state.v)}</div>${mute(ref,state,name,true)}</div>`
+}
+function meters(el,v){
+ const m=el.querySelector('.meters')
+ m.querySelectorAll('i').forEach((a,i)=>a.style.height=m.dataset.silent==='true'?'0%':pct(Math.max(-60,v-8-3*i)))
+}
+function pager(bank,total,n,ref){
+ if(total<=n)return ''
+ return `<div class="pager"><button class="secondary" aria-label="Previous channels" ${bank===0?'disabled':''} onclick="${ref}--;render()">${icon('left')}</button>${bank*n+1}–${Math.min(total,(bank+1)*n)} of ${total}<button class="secondary" aria-label="Next channels" ${total<=(bank+1)*n?'disabled':''} onclick="${ref}++;render()">${icon('right')}</button></div>`
+}
+function mixer(){
+ return `<section class="mix stack" style="--c:${bus?'var(--blue)':'var(--mint)'}">
+ <div class="between head"><div><div class="eyebrow">${scenes[scene][0]}</div><h1>${mixes[bus]} mix</h1></div>
+ <div class="row"><a class="study" href="mixer-effects.html" target="_blank" rel="noopener">Effects preview ↗</a>
+ <div class="busSwitch">${tabs(['Main · 1–2','Headphones · 3–4'],bus,'bus=@;render()',['speaker','headphones'])}</div></div></div>
+ <div class="notice">${icon('info',17)}${bus?'Independent levels across scenes. The console return goes only to your headphones.':'These levels go to the audience. Headphone levels are independent. The console return is excluded.'}${pager(mixerBank,rack().length,5,'mixerBank')}</div>
+ <div class="console"><div class="strips">${rack().slice(mixerBank*5,(mixerBank+1)*5).map(t=>strip(t)).join('')}</div>${bus?strip(null,'return'):''}${strip(null,'master')}</div></section>`
+}
+function live(){
+ liveBank=Math.min(liveBank,Math.max(0,Math.ceil(active().length/6)-1))
+ const visible=active().slice(liveBank*6,liveBank*6+6)
+ const ids=order(),seq=ids.indexOf(scene)
+ const step=d=>{
+  const id=ids[seq+d],next=d>0
+  const label=`<span class="row">${next?'Next':'Previous'}${next?icon('right',23):''}</span>`
+  return `<button ${id==null?'disabled':''} class="step ${next?'primary':'secondary'}" onclick="pick(${id})">${next?'':icon('left',23)+label}<small>${scenes[id]?.[0]??'—'}</small>${next?label:''}</button>`
+ }
+ return `${rail()}<section class="live grow"><div class="hero">${wave('#56deb1',scene+3,true)}
+ <div class="eyebrow">${mode?songs.find(s=>s[1].includes(scene))[0]:'Free play'} &nbsp; / &nbsp; ${num(seq)} of 08</div>
+ <h1>${scenes[scene][0]}</h1>
+ <div class="row">${icon('keys',22)} ${[...new Set(active().map(t=>boards[t.k]))].join(' + ')||'No keyboard active'} <span>·</span> ${active().length} active ${active().length===1?'layer':'layers'}</div></div>
+ <div class="between"><h3>Main mix</h3>${pager(liveBank,active().length,6,'liveBank')}
+ <div class="row recallBar">
+ <label>Live transpose ${select('Live transpose',shiftLabels,recall[scene].live+12,'recall[scene].live=this.selectedIndex-12')}</label>
+ <button class="secondary" onclick="sceneSettings()">Scene settings</button>
+ <span class="row sub">${icon('lock',15)} Layout locked</span></div></div>
+ <div class="liveCards ${visible.length>3?'multiple':''}">${visible.map(t=>`<div class="liveCard" style="--c:${t.c}"><div class="between"><div class="row"><span class="dot"></span><h2>${t.name}</h2></div>${mute('rack()['+t.i+']',t,t.name)}</div>${level('rack()['+t.i+']',t.v,t.name+' main level')}</div>`).join('')||'<small>Enable instruments in the Rack to play this scene.</small>'}</div>
+ <div class="line"></div>
+ <div class="between"><div class="masters row">${mixes.map((name,i)=>`<div class="row" style="--c:${i?'var(--blue)':'var(--mint)'}">${icon(i?'headphones':'speaker',21)} ${name}${master[i].m?' (muted)':''} ${level('master['+i+']',master[i].v,name+' master')}</div>`).join('')}</div></div>
+ <div class="between">${step(-1)}${step(1)}</div></section>`
+}
+function render(){
+ const scroll=['.list','.tracks','.inspector','.strips','.liveCards'].map(s=>[s,$(s)?.scrollLeft||0,$(s)?.scrollTop||0])
+ frame.innerHTML=nav()+'<main class="main">'+(page==='Rack'?rackView():page==='Mixer'?mixer():live())+'</main>'+footer()
+ scroll.forEach(([s,x,y])=>$(s)?.scrollTo(x,y))
+ document.querySelectorAll('.strip').forEach(el=>meters(el,+el.querySelector('input').value))
+ $('.scene.selected')?.scrollIntoView({block:'nearest'})
+}
+function toast(message){
+ const el=$('#toast')
+ clearTimeout(timer);el.textContent=message;el.hidden=false;timer=setTimeout(()=>el.hidden=true,2900)
+}
+function show(title,html){
+ modal.innerHTML=`<div class="between"><h2>${title}</h2><button class="square" aria-label="Close" onclick="modal.close()">${icon('close')}</button></div>${html}`
+ modal.showModal()
+}
+function sceneSettings(){
+ const prefs=recall[scene]
+ const starts=shiftLabels.map(n=>n==='0'?'Global (0)':n)
+ show('Scene settings · '+scenes[scene][0],`<form class="recallForm" method="dialog">
+  <p>When you return to this scene during the show</p>
+  <label>Remember Main faders<input type="checkbox" name="faders" ${prefs.keepFaders?'checked':''}></label>
+  <label>Remember live transpose<input type="checkbox" name="transpose" ${prefs.keepTranspose?'checked':''}></label>
+  <label>Starting transpose ${select('Starting transpose',starts,prefs.start+12,'')}</label>
+  <small>Only the starting transpose is saved with the project. Live changes last at most for this show.</small>
+  <div class="between"><a href="project-recovery.html#edit" target="_blank" rel="noopener">Try saving and reopening ↗</a>
+  <button type="submit" class="primary">Apply settings</button></div>
+ </form>`)
+ modal.querySelector('form').onsubmit=e=>{
+  const form=e.currentTarget
+  prefs.keepFaders=form.elements.faders.checked
+  prefs.keepTranspose=form.elements.transpose.checked
+  const start=form.querySelector('select').selectedIndex-12
+  if(start!==prefs.start)prefs.live=start
+  prefs.start=start
+  render()
+ }
+}
+function plugin(){
+ show(current().name,`<p>In Rindra, this opens the ${current().plugin} editor in its own window. This design study uses sample instruments and doesn’t load plugins.</p>`)
+}
+function add(){
+ const start=rack().length
+ show('Add instrument',`<a style="display:inline-block;margin-top:14px;color:var(--mint)" href="plugin-manager.html" target="_blank" rel="noopener">Open plugin manager study ↗</a><p>${start===15?'All 15 sample instruments are in the rack.':'Choose a sample instrument to enable in this scene. It will be on standby in the other scenes.'}</p>`+library.slice(start).map(([name,p],k)=>`<button class="option" onclick="insert(${start+k})"><div class="thumb">${wave(palette[(start+k)%6],start+k)}</div><div class="grow">${name}<div class="sub">${p}</div></div>${icon('plus')}</button>`).join(''))
+}
+function insert(i){
+ const id=rack().length
+ ;[library[id],library[i]]=[library[i],library[id]]
+ ;[monitors[id],monitors[i]]=[monitors[i],monitors[id]]
+ racks.forEach((r,j)=>r.push(make(id,scene===j,j)))
+ modal.close();mixerBank=0;inspect(id);$('.tracks').scrollTop=$('.tracks').scrollHeight
+}
+document.addEventListener('keydown',e=>{
+ if(page!=='Live'||modal.open||e.target.matches('input,select')||e.altKey||e.ctrlKey||e.metaKey||e.repeat)return
+ const dir=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0
+ const next=order()[order().indexOf(scene)+dir]
+ if(dir&&next!=null){e.preventDefault();pick(next)}
+})
+function velocityEditor(){
+ showVelocityEditor({layer:current(),layers:rack(),sceneName:scenes[scene][0],boards,note,render})
+}
+render()
+if(location.hash==='#velocity')velocityEditor()
+</script>
+</html>

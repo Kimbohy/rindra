@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rindra · A scene change in five steps</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:16px/1.5 "Noto Sans",system-ui,sans-serif;background:#101215;color:#eef1f6;--mint:#65e2bc;--line:#313740;--sub:#b3bdcb}
+body{margin:auto;max-width:1190px;padding:0 4vw 20px}
+header,section,footer,.controls,.rail{display:flex;align-items:center;justify-content:space-between;gap:15px}
+header{height:74px;margin-bottom:24px;border-bottom:1px solid var(--line)}
+header,footer{font-size:13px;color:var(--sub)}
+header svg{width:107px;height:auto}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3vw,34px);letter-spacing:-1.2px}
+h2{font-size:clamp(21px,2.8vw,30px);line-height:1.22;letter-spacing:-.8px}
+label{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:560;cursor:pointer}
+input{accent-color:var(--mint);width:18px;height:18px}
+.rail{gap:6px;margin:20px 0 14px}
+button{font:inherit;font-size:14px;font-weight:600;cursor:pointer;border:1px solid var(--line);border-radius:9px;background:#1b1f25;color:var(--sub);padding:12px 18px}
+button:hover:enabled{border-color:var(--mint)}
+button:focus-visible,input:focus-visible{outline:2px solid white;outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+.rail button{text-align:left;flex:1;padding:12px;min-height:72px}
+.rail b,.label{display:block;font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:var(--mint);margin-bottom:5px}
+.rail button[aria-current]{background:#1d3934;color:white;border-color:var(--mint)}
+.card{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#16191e}
+.summary{display:grid;grid-template-columns:40% 1fr;gap:14px;align-items:center;background:linear-gradient(110deg,#183934,#17282c);padding:24px;min-height:134px}
+.warning .summary{background:#392c1c}.warning .summary .label{color:#ffce87}
+p{color:#d6deea;max-width:60ch}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;padding:21px 24px;gap:20px}
+.layer{color:var(--c);font-size:18px;font-weight:650;letter-spacing:-.4px}
+.layer:before{content:"";display:inline-block;vertical-align:middle;width:9px;height:9px;border-radius:100%;background:currentColor;margin-right:9px}
+.device{font-size:13px;color:var(--sub);margin:2px 0 14px}
+.status{font-size:14px;padding:12px;border-radius:8px;background:color-mix(in srgb,var(--c) 10%,#16191e);border-left:3px solid var(--c)}
+.status.idle{color:var(--sub);background:#20232a;border-color:#464c56}
+.out{display:flex;justify-content:space-between;gap:8px;padding:14px 24px;font-size:13px;color:var(--sub);border-top:1px solid var(--line)}
+strong{color:#f1f4f8}
+.controls{margin:17px 0 22px}
+#next{background:var(--mint);border-color:var(--mint);color:#11251e}
+#position{font-size:14px;color:var(--sub)}
+a{color:var(--mint)}
+@media(max-width:760px){
+header{height:58px;margin-bottom:12px}header svg{width:88px}
+section,.out,footer{flex-direction:column;align-items:flex-start;gap:6px}
+.rail{margin:14px 0}.rail button{padding:7px;text-align:center;min-height:0}.rail b{margin:0;font-size:14px}.rail span{display:none}
+.summary,.grid{grid-template-columns:1fr;padding:15px;gap:12px;min-height:auto}
+.grid article{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:4px}
+.layer{font-size:15px}.device{margin:0;font-size:12px}.status{padding:8px}
+.out{padding:12px 15px}.controls button{padding:10px 13px}p{font-size:14px}
+}
+</style>
+<header><svg xmlns="http://www.w3.org/2000/svg" width="1440" height="465" viewBox="-6 -47 480 155" role="img" aria-labelledby="title desc">
+  <title id="title">rindra</title>
+  <desc id="desc">The word rindra on one line. Four ivory keys form the first three letters. Two black keys rise from their baseline.</desc>
+  <g id="rin" fill="#f0f3f6">
+    <path id="r" d="M0 98V2Q0 0 2 0H23Q25 0 25 2V9Q29 0 36 0H44Q46 0 46 2V26Q46 28 44 28H29Q27 28 27 30V98Q27 100 25 100H2Q0 100 0 98Z"/>
+    <path id="i" d="M51 2Q51 0 53 0H80Q82 0 82 2V98Q82 100 80 100H57Q55 100 55 98V30Q55 28 53 28Q51 28 51 26Z"/>
+    <circle id="dot" cx="68.5" cy="-26" r="15" fill="#65e2bc"/>
+    <g id="n">
+      <path d="M89 98V2Q89 0 91 0H125.5Q127.5 0 127.5 2V26Q127.5 28 125.5 28H118Q116 28 116 30V98Q116 100 114 100H91Q89 100 89 98Z"/>
+      <path d="M132.5 2Q132.5 0 134.5 0H159Q171 0 171 12V98Q171 100 169 100H146Q144 100 144 98V30Q144 28 142 28H134.5Q132.5 28 132.5 26Z"/>
+    </g>
+    <!-- All six keys end at y=100. The black key bevels face up. -->
+    <g id="black-keys">
+      <g id="under-r" transform="translate(30 0)">
+        <path fill="#07090e" d="M0 100V34Q0 30 4 30H18Q22 30 22 34V100Z"/>
+        <path fill="#2d3541" d="M1.5 100V38L3 33H19L20.5 38V100Z"/>
+        <path fill="#677485" d="M1.5 38L2.7 33Q3 32 4 32H18Q19 32 19.3 33L20.5 38Z"/>
+      </g>
+      <g id="under-n" transform="translate(119 0)">
+        <path fill="#07090e" d="M0 100V34Q0 30 4 30H18Q22 30 22 34V100Z"/>
+        <path fill="#2d3541" d="M1.5 100V38L3 33H19L20.5 38V100Z"/>
+        <path fill="#677485" d="M1.5 38L2.7 33Q3 32 4 32H18Q19 32 19.3 33L20.5 38Z"/>
+      </g>
+    </g>
+  </g>
+  <g id="dra" fill="#65e2bc" fill-rule="evenodd" transform="translate(180 0)">
+    <path id="d" d="M76 -35Q76 -38 79 -38H101Q104 -38 104 -35V97Q104 100 101 100H80Q77 100 77 97V88Q66 102 46 102C19 102 0 80 0 50S19 -2 46 -2Q65 -2 76 11ZM76 50C76 34 66 23 52 23S28 34 28 50 38 77 52 77 76 66 76 50Z"/>
+    <path id="second-r" transform="translate(116 0)" d="M0 97V3Q0 0 3 0H24Q27 0 27 3V17Q35 0 55 0Q58 0 58 3V24Q58 27 55 27H53Q28 27 28 55V97Q28 100 25 100H3Q0 100 0 97Z"/>
+    <path id="a" transform="translate(184 0)" d="M76 11V3Q76 0 79 0H101Q104 0 104 3V97Q104 100 101 100H80Q77 100 77 97V88Q66 102 46 102C19 102 0 80 0 50S19 -2 46 -2Q65 -2 76 11ZM76 50C76 34 66 23 52 23S28 34 28 50 38 77 52 77 76 66 76 50Z"/>
+  </g>
+</svg><span>Design study · Silent preview</span></header>
+<section>
+<h1>Changing scenes mid-chord</h1>
+<label><input id="missing" type="checkbox"> Try with organ unavailable</label>
+</section>
+<nav class="rail" aria-label="Steps"></nav>
+<div class="card" aria-live="polite">
+ <div class="summary"><div><div class="label" id="state"></div><h2></h2></div><p></p></div>
+ <div class="grid">
+  <article style="--c:#65e2bc"><div><div class="layer">Concert Grand</div><div class="device">Stage 88 · Pianoteq</div></div><div class="status"></div></article>
+  <article style="--c:#ffbd70"><div><div class="layer">Tonewheel B3</div><div class="device">Stage 88 · Organ</div></div><div class="status"></div></article>
+  <article style="--c:#ef91ac"><div><div class="layer">Electric Bass</div><div class="device">Upper 61 · Kontakt</div></div><div class="status"></div></article>
+ </div>
+ <div class="out"><span>Stage 88 sustain &nbsp; <strong id="pedal"></strong></span><span>Headphone levels &nbsp; <strong>Unchanged</strong></span><span>Console return &nbsp; <strong>Headphones only</strong></span></div>
+</div>
+<div class="controls"><button id="back">← Back</button><span id="position"></span><button id="next">Next →</button></div>
+<footer><span>Use ← and → to step through the proposed behavior.</span><a href="rindra.html">Open the full mockup</a></footer>
+<script>
+// These are storyboard frames. No plugin, MIDI or audio engine runs here.
+const find=s=>document.querySelector(s)
+const labels=['Play chord','Sustain','Switch scene','Play again','Lift pedal']
+let index=0
+const buttons=labels.map((label,i)=>{
+ const b=document.createElement('button')
+ b.setAttribute('aria-label',label)
+ b.innerHTML='<b>0'+(i+1)+'</b><span>'+label+'</span>'
+ b.onclick=()=>show(i)
+ find('nav').append(b)
+ return b
+})
+function show(i){
+ index=Math.max(0,Math.min(i,4))
+ const failed=find('#missing').checked
+ const changed=index>=2
+ const pedal=index>=1&&index<4
+ const story=[
+  'Play C, E and G on the lower keyboard. Hold a bass note on the upper keyboard through the whole change.',
+  'Press the sustain pedal and lift your fingers off the piano keys. The chord keeps ringing.',
+  failed?'Switch to Organ & Bass with bass only. The held bass continues and the piano chord still rings. The organ is unavailable.':'Select Organ & Bass. The piano keeps ringing. The organ waits for a new note. The held bass continues without a second attack.',
+  failed?'Press G again. No new note sounds on Stage 88 because the organ is missing. You still hear the sustained piano and held bass.':'Press G again on the lower keyboard and hold it. The new G goes to the organ while the old G still rings on the piano.',
+  failed?'Lift the pedal. The piano chord decays and the bass continues. Select the scene again once the organ is ready.':'Lift the pedal while holding G. The piano chord decays naturally. The organ and bass keep sounding until their own keys are released.'
+ ]
+ find('.card').classList.toggle('warning',changed&&failed)
+ find('#state').textContent=changed&&failed?'Scene 07 · Organ skipped':changed?'Active scene · 07':'Active scene · 05'
+ find('h2').textContent=changed?'Organ & Bass':'Piano & Bass'
+ find('p').textContent=story[index]
+ find('#pedal').textContent=pedal?'Down':'Up'
+ const piano=['C4 · E4 · G4 held','Chord sustained','Chord sustained','Chord sustained','Chord fading']
+ const organ=failed?'Unavailable':changed?(index===2?'Ready for new notes':'G4 held'):'On standby'
+ const statuses=[piano[index],organ,'C3 held']
+ document.querySelectorAll('.status').forEach((el,k)=>{el.textContent=statuses[k];el.classList.toggle('idle',k===1&&(failed||!changed||index===2))})
+ buttons.forEach((b,k)=>k===index?b.setAttribute('aria-current','step'):b.removeAttribute('aria-current'))
+ find('#back').disabled=index===0
+ find('#next').textContent=index===4?'Restart ↺':'Next →'
+ find('#position').textContent=(index+1)+' of 5'
+}
+find('#next').onclick=()=>show((index+1)%5)
+find('#back').onclick=()=>show(index-1)
+find('#missing').onchange=()=>show(index)
+document.onkeydown=e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey)return
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();show(index+(e.key==='ArrowRight'?1:-1))}
+}
+show(0)
+</script>
+</html>

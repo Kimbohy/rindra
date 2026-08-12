@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rindra · Held notes and pedals</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--paper:#eff3f8;--bg:#101317;--panel:#191e24;--line:#323b46;--sub:#b1bece;--mint:#65e2bc;--blue:#96c3ff;--amber:#ffca81;--red:#ffaaa6;font:15px/1.45 "Noto Sans",system-ui,sans-serif;background:var(--bg);color:var(--paper);font-variant-numeric:tabular-nums}
+body{margin:auto;max-width:1190px;padding:0 28px 20px}
+header,footer,.row,.controls,.tabs,.notes,.instrument,.guide,.legend,.playing,.device h2,.title,.label,.lead{display:flex;align-items:center;gap:12px}
+header,footer,.row,.guide,.title,.lead{justify-content:space-between}
+header{height:64px;border-bottom:1px solid var(--line);margin-bottom:18px}
+header img{width:106px}
+header,footer,.muted{font-size:13px;color:var(--sub)}
+a{color:var(--mint);text-decoration:none}
+a:hover{text-decoration:underline}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,2.7vw,33px);letter-spacing:-1px;line-height:1.18}
+h2{font-size:16px;letter-spacing:-.2px}
+.title p{margin-top:4px;font-size:14px;color:var(--sub)}
+button,select{font:inherit;color:inherit;background:#212832;border:1px solid #38424e;border-radius:8px;font-size:14px;font-weight:560;padding:9px 13px;cursor:pointer;line-height:1.45}
+select{padding:9px 8px}
+button:hover:enabled,select:hover{border-color:var(--mint)}
+:focus-visible{outline:2px solid #fff;outline-offset:3px;z-index:4}
+button:disabled{cursor:default;opacity:.45}
+#panic{color:var(--red);background:#321f23;border-color:#653c42}
+#panic:hover{background:#522b32;border-color:var(--red)}
+.label,.overline{color:var(--sub);font-size:11px;letter-spacing:1.25px;text-transform:uppercase;font-weight:680}
+.toolbar{margin:17px 0 14px;flex-wrap:wrap;gap:10px}
+.tabs{background:#181d23;border:1px solid var(--line);padding:4px;border-radius:10px;gap:5px}
+.tabs button{font-size:13px;background:transparent;border-color:transparent;color:var(--sub);padding:7px 14px;border-radius:6px}
+.tabs [aria-pressed=true]{background:#21403a;color:#a9f8df;border-color:#377b69}
+.trans{gap:8px}
+#transpose{min-width:72px;text-align:center}
+.board{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.device,.outputs,.guide{background:var(--panel);border-radius:13px;border:1px solid var(--line)}
+.device{padding:15px 17px;--c:var(--mint)}
+#device1{--c:var(--blue)}
+.device h2{gap:9px;color:var(--c);font-size:17px}
+.device h2:before,.instrument b:before{content:"";display:block;width:8px;height:8px;border-radius:50%;background:var(--c)}
+.device .link{font-size:12px;padding:6px 11px;color:var(--sub)}
+.device.off .link{color:var(--mint)}
+.off .piano{opacity:.46}
+.device.off h2{color:var(--sub)}
+.off h2:before{background:var(--sub)}
+.device .route{font-size:13px;color:var(--sub)}
+.piano{height:103px;position:relative;border:4px solid #0d1015;background:#0d1015;border-radius:8px;margin:12px 0}
+.piano button{position:absolute;top:0;border-radius:2px 2px 5px 5px;padding:0;border:1px solid #10151d;display:flex;align-items:flex-end;justify-content:center;font-size:11px;font-weight:730;padding-bottom:5px;touch-action:manipulation}
+.white{height:100%;width:12.5%;background:#edf0f4;color:#525f70;box-shadow:inset 0 -5px #c2cbd6}
+.black{height:62%;width:7.6%;background:#222a35;box-shadow:inset 0 -4px #0d1016,0 1px 3px #0008;color:#dae5ef;z-index:1}
+.piano button:hover:enabled{box-shadow:inset 0 -5px var(--c);border-color:#0e1319}
+.piano button[aria-pressed=true]{background:var(--c);color:#14232c;box-shadow:inset 0 -5px #1118}
+.piano button:focus-visible{outline-color:#478fe1;outline-offset:-3px}
+.pedal{font-size:13px;padding:7px 11px;display:flex;align-items:center;gap:7px;border-color:#404b58}
+.pedal:before{content:"";width:13px;height:8px;transform:skew(-18deg);border:1.5px solid currentColor;border-radius:3px}
+.pedal[aria-pressed=true]{color:var(--amber);background:#3c3022;border-color:#937044}
+.outputs{margin-top:14px;overflow:hidden}
+.lead{padding:12px 18px;background:#151a20;border-bottom:1px solid var(--line)}
+.legend{gap:16px;color:var(--sub);font-size:12px}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend span:before{content:"";width:8px;height:8px;border-radius:2px;background:var(--mint)}
+.legend span+span:before{background:var(--amber)}
+.instrument{padding:10px 18px;min-height:54px;display:grid;grid-template-columns:200px 135px 1fr 105px;gap:10px}
+.instrument+.instrument{border-top:1px solid #2c333d}
+.instrument b{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:620;--c:var(--mint)}
+#inst2 b{--c:var(--blue)}
+.notes{gap:6px;flex-wrap:wrap}
+.notes span{font-size:13px;padding:4px 10px;border-radius:6px;font-weight:640;color:#96f4d7;background:#1f4139;border:1px solid #326754}
+.notes span.sustain{background:#3e3124;color:var(--amber);border-color:#6e5336}
+.notes em{font-style:normal;font-size:13px;color:#94a1b0}
+.role{font-size:12px;color:var(--sub);text-align:right}
+.role.old{color:var(--amber)}
+.guide{margin:14px 0 12px;padding:15px 18px;background:#182d2b;border-color:#345a51;min-height:96px}
+.guide h2{color:#a6f4db;font-size:16px}
+.guide p{font-size:14px;margin-top:3px;max-width:77ch;color:#d8e2e9}
+#step{background:var(--mint);border-color:transparent;color:#122820;white-space:nowrap;min-width:145px;font-size:14px;font-weight:670}
+#step:hover{background:#9ef5da}
+footer{font-size:12px;flex-wrap:wrap;gap:10px}footer div{display:flex;gap:16px}
+@media(min-width:901px) and (max-height:799px){
+header{height:50px;margin-bottom:12px}header img{width:91px}
+h1{font-size:28px}.toolbar{margin:10px 0}.piano{height:89px;margin:9px 0}
+.device{padding:12px 14px}.outputs{margin-top:11px}.instrument{min-height:45px;padding:7px 16px}
+.lead{padding:10px 16px}.guide{padding:11px 16px;min-height:79px;margin:11px 0}
+}
+@media(max-width:960px){
+body{padding:0 18px 20px}.device .route{font-size:12px}.board{gap:10px}
+.tabs button{padding:7px 10px}.controls{gap:8px}.device{padding:13px}
+.instrument{grid-template-columns:170px 95px 1fr 95px}.toolbar{gap:9px}.toolbar .label{display:none}
+.guide p{font-size:13px}.instrument b{font-size:13px}
+}
+@media(max-width:760px){
+body{padding:0 13px 18px}
+header{height:53px;margin-bottom:13px}header img{width:85px}
+header,.muted{font-size:12px}
+.title,.guide{align-items:flex-start;flex-direction:column;gap:10px}
+.title .controls,.guide button{width:100%}#lesson{flex:1;min-width:0}
+.title p{font-size:13px}
+.toolbar{margin:10px 0}.toolbar .label{display:flex}
+.toolbar .controls:first-child{flex:1 0 100%;justify-content:space-between}.toolbar .controls:first-child .tabs{flex:1}
+.tabs button{flex:1;white-space:nowrap}
+.board{grid-template-columns:1fr}
+.device .route{font-size:12px}.device h2{font-size:15px}.device{padding:11px 12px}
+.piano{height:87px;margin:8px 0}.pedal,.link{font-size:12px;padding:6px 9px}
+.outputs{margin-top:10px}.lead{padding:11px 13px;gap:6px}.legend{font-size:11px;gap:10px}.lead h2{font-size:14px}
+.instrument{grid-template-columns:135px 1fr;gap:5px 10px;padding:10px 12px}
+.instrument b{font-size:13px;gap:7px}.instrument .muted{grid-row:2;font-size:11px;margin-left:15px}
+.notes{grid-column:2;grid-row:1;justify-content:flex-end;gap:4px}.notes span{font-size:12px;padding:2px 7px}
+.role{font-size:11px}.guide{padding:13px 14px;margin:11px 0}
+.guide h2{font-size:15px}footer{font-size:11px}
+}
+@media(max-width:480px){
+.toolbar .controls:first-child .label{display:none}
+.tabs{gap:2px}.tabs button{font-size:12px;padding:7px 6px}
+.title button,select,#panic{font-size:13px;padding:8px 10px}
+.device .muted{font-size:11px}.device .row{gap:6px}.legend{gap:6px}.legend span{gap:4px}
+}
+@media(max-width:365px){
+.legend{flex-direction:column;align-items:flex-start;gap:2px}
+.device .muted{max-width:130px;text-align:right}
+.instrument{grid-template-columns:123px 1fr}.instrument b{font-size:12px}.label{font-size:10px}
+}
+.entry{display:flex;align-items:center;justify-content:flex-end;gap:8px;color:var(--sub);font-size:12px}
+.entry select{font-size:12px;padding:5px 7px;color:var(--paper);min-width:116px}
+.instrument{grid-template-columns:180px 1fr 114px 245px}
+.own{font-weight:400;color:var(--sub);font-size:11px;display:block;margin-left:18px}
+@media(max-width:960px){.instrument{grid-template-columns:148px 1fr 88px 209px}.entry{gap:5px;font-size:11px}.entry select{min-width:107px}}
+@media(max-width:760px){
+.instrument{grid-template-columns:1fr 1fr;gap:6px 10px}
+.instrument .role{grid-column:1;grid-row:2;text-align:left;margin-left:15px}
+.instrument .entry{grid-row:2;grid-column:2;flex-wrap:wrap;gap:4px}
+.entry select{font-size:11px;padding:4px;min-width:100px}
+.own{margin-left:15px}
+}
+@media(max-width:510px){.entry span{font-size:10px}.instrument{grid-template-columns:117px 1fr}.entry{gap:4px}}
+@media(min-width:370px) and (max-width:510px){.instrument{grid-template-columns:133px 1fr}.instrument b{font-size:12px}}
+</style>
+</head>
+<body>
+<header><img src="logo/rindra.svg" alt="Rindra"><span>Silent MIDI study · 11</span></header>
+<main>
+ <div class="title">
+  <div><h1>Held notes &amp; sustain</h1><p>Tap a key to hold it. Tap again to release. Try changing scenes between taps.</p></div>
+  <div class="controls">
+   <select id="lesson" aria-label="Load a rehearsal example">
+    <option value="scene">Scene change</option>
+    <option value="duet">Same note, two keyboards</option>
+    <option value="shift">Transpose a held note</option>
+    <option value="unplug">Unplug a keyboard</option>
+    <option value="free">Free play</option>
+   </select>
+   <button id="reset">Reset</button>
+  </div>
+ </div>
+ <div class="row toolbar">
+  <div class="controls"><span class="label">Scene</span>
+   <div class="tabs" role="group" aria-label="Stage 88 scene">
+    <button aria-pressed="false" data-scene="0">Piano</button>
+    <button aria-pressed="true" data-scene="1">Strings</button>
+    <button aria-pressed="false" data-scene="2">Piano + Strings</button>
+   </div>
+  </div>
+  <div class="controls trans"><label class="label" for="transpose">Transpose</label>
+   <select id="transpose" aria-label="Global transpose in semitones"></select>
+  </div>
+  <button id="panic" title="Silence all instruments, including previous scenes">Panic</button>
+ </div>
+ <div class="board">
+  <section class="device" id="device0" aria-label="Stage 88 keyboard">
+   <div class="row"><h2>Stage 88</h2><button class="link" id="link0"></button></div>
+   <div class="piano" id="keys0"></div>
+   <div class="row"><button class="pedal" id="pedal0"></button><span id="destination0" class="muted"></span></div>
+  </section>
+  <section class="device" id="device1" aria-label="Upper 61 keyboard">
+   <div class="row"><h2>Upper 61</h2><button class="link" id="link1"></button></div>
+   <div class="piano" id="keys1"></div>
+   <div class="row"><button class="pedal" id="pedal1"></button><span id="destination1" class="muted"></span></div>
+  </section>
+ </div>
+ <section class="outputs" aria-label="Routed notes">
+  <div class="lead"><h2>Instrument notes</h2><div class="legend"><span>Key held</span><span>Pedal only</span></div></div>
+  <div id="instruments"></div>
+ </section>
+ <section class="guide">
+   <div aria-live="polite" aria-atomic="true"><h2 id="outcome"></h2><p id="detail"></p></div>
+   <button id="step"></button>
+ </section>
+</main>
+<footer>
+ <span>Two inputs on channel 1 · Separate piano instances · No sound or hardware access</span>
+ <div><a href="midi-routing.html">Routing settings</a><a href="project-recovery.html#edit">Scene recall</a><a href="midi-engine.md">Design notes ↗</a></div>
+</footer>
+<script>
+const $=id=>document.getElementById(id);
+const devices=['Stage 88','Upper 61'];
+const instruments=['Grand Piano A','Studio Strings','Grand Piano B'];
+const scenes=['Piano','Strings','Piano + Strings'];
+const destinations=[[0],[1],[0,1]];
+const pitchNames=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+const pitch=n=>pitchNames[n%12]+(Math.floor(n/12)-1);
+const origin=i=>i===2?1:0;
+const signed=n=>n>0?'+'+n:String(n);
+let scene,transpose,keys,pedals,connected,notes,following,example,stepIndex,custom;
+const entry=['now','now','now'];
+const targets=d=>d===1?[2]:destinations[scene];
+const routed=i=>targets(origin(i)).includes(i);
+const heldBy=i=>notes.some(n=>n.instrument===i&&n.down);
+const sounding=i=>notes.some(n=>n.instrument===i);
+function blank(){
+  scene=0;transpose=0;notes=[];keys=[new Set(),new Set()];pedals=[false,false];
+  connected=[true,true];following=[false,false,false];
+}
+function changeScene(next){
+  const previous=targets(0);
+  // This keyboard study uses the default scene settings and a global starting pitch of zero.
+  if(scene!==next)transpose=0;
+  scene=next;
+  for(const i of [0,1]){
+    if(!routed(i)&&!sounding(i))following[i]=false;
+    if(routed(i)&&!previous.includes(i)&&!sounding(i)){
+      following[i]=pedals[0]&&entry[i]==='now';
+    }
+  }
+}
+function keyDown(d,physical){
+  if(!connected[d]||keys[d].has(physical))return;
+  keys[d].add(physical);
+  for(const instrument of targets(d)){
+    notes.push({d,physical,instrument,pitch:physical+transpose,down:true});
+  }
+}
+function keyUp(d,physical){
+  if(!keys[d].delete(physical))return;
+  for(const n of notes)if(n.d===d&&n.down&&n.physical===physical)n.down=false;
+  notes=notes.filter(n=>n.down||following[n.instrument]);
+}
+function pedal(d,down){
+  if(!connected[d])return;
+  pedals[d]=down;
+  for(let i=0;i<3;i++)if(origin(i)===d)following[i]=down&&(routed(i)||heldBy(i));
+  if(!down)notes=notes.filter(n=>n.d!==d||n.down);
+}
+function plug(d){
+  connected[d]=!connected[d];
+  keys[d].clear();pedals[d]=false;
+  notes=notes.filter(n=>n.d!==d);
+  for(let i=0;i<3;i++)if(origin(i)===d)following[i]=false;
+}
+function silence(){
+  notes=[];keys.forEach(k=>k.clear());pedals.fill(false);following.fill(false);
+}
+function guidance(title,detail,button){
+  $('outcome').textContent=title;$('detail').textContent=detail;$('step').textContent=button;
+}
+function rehearse(){
+  custom=false;
+  const nextPress=entry[1]==='next';
+  if(example==='scene'){
+    if(stepIndex===0){
+      [60,64,67].forEach(n=>keyDown(0,n));pedal(0,true);
+      [60,64,67].forEach(n=>keyUp(0,n));keyDown(1,60);
+      changeScene(1);keyDown(0,67);
+      guidance('The scene changed while the pedal was down.',
+        'The old piano chord still rings. G4 now plays strings. '+(nextPress?'With Next press, releasing G4 will stop the strings.':'With Immediate, releasing G4 will leave the strings sustained.'),'Release G4');
+    }else if(stepIndex===1){
+      keyUp(0,67);
+      guidance(nextPress?'Only the old piano follows this pedal.':'Both layers are following the pedal.',
+        nextPress?'Strings wait for a fresh press of the pedal. The piano chord is still sustained.':'One pedal release will reach the old piano and the new strings. The other keyboard is independent.','Lift Stage pedal');
+    }else{
+      pedal(0,false);
+      guidance('Upper 61 keeps its C4.','The Stage 88 notes can decay. Change the strings’ entry setting to replay this example with the other pedal behavior.','Replay');
+    }
+  }else if(example==='duet'){
+    if(stepIndex===0){
+      keyDown(0,60);keyDown(1,60);
+      guidance('Both keyboards play C4 on channel 1.','The pianos are independent instances. Releasing either C4 should leave the other one held.','Release Stage C4');
+    }else if(stepIndex===1){
+      keyUp(0,60);
+      guidance('Only Grand Piano B keeps C4.','Upper 61 still owns its original press. It can release C4 whenever you choose.','Release Upper C4');
+    }else{
+      keyUp(1,60);guidance('Both presses are accounted for.','Try the two keyboards yourself, or replay this example.','Replay');
+    }
+  }else if(example==='shift'){
+    if(stepIndex===0){
+      keyDown(0,60);transpose=2;
+      guidance('C4 stays C4 after transposing up two semitones.','Play the same physical key on Upper 61. The new press will send D4 to Grand Piano B.','Play Upper C4');
+    }else if(stepIndex===1){
+      keyDown(1,60);guidance('One physical pitch, two different destinations.','The release on Stage 88 must go to the original C4, even though global transpose is now +2.','Release Stage C4');
+    }else{
+      keyUp(0,60);guidance('D4 continues on Grand Piano B.','Releasing the original C4 did not affect the new D4.','Replay');
+    }
+  }else if(example==='unplug'){
+    if(stepIndex===0){
+      keyDown(0,60);pedal(0,true);keyUp(0,60);changeScene(2);keyDown(0,64);keyDown(1,60);
+      guidance('Stage 88 has a held note and a sustained note.','If the cable comes out, clean up its pedal and notes. Leave the second keyboard playing.','Unplug Stage 88');
+    }else if(stepIndex===1){
+      plug(0);guidance('Upper 61 keeps playing.','A missing keyboard cannot send releases. Its notes and pedal have been cleared. Confirm the returning input to play new notes.','Reconnect Stage 88');
+    }else{
+      plug(0);guidance('Stage 88 is ready for fresh notes.','No old notes or pedal presses were replayed. Upper 61 is still holding C4.','Replay');
+    }
+  }else{
+    guidance('Build your own chord.','Hold several keys, press sustain and switch scenes. The instrument rows show where each new note goes.','Clear notes');
+  }
+  render();
+}
+function loadExample(){
+  blank();example=$('lesson').value;stepIndex=0;rehearse();
+}
+function manual(title,detail){
+  custom=true;guidance(title,detail,example==='free'?'Clear notes':'Replay example');render();
+}
+function render(){
+  $('transpose').value=String(transpose);
+  document.querySelectorAll('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.scene===scene)));
+  for(const d of [0,1]){
+    $('device'+d).classList.toggle('off',!connected[d]);
+    $('link'+d).textContent=connected[d]?'Unplug':'Reconnect';
+    $('link'+d).setAttribute('aria-label',$('link'+d).textContent+' '+devices[d]);
+    $('pedal'+d).textContent=pedals[d]?'Pedal down':'Pedal up';
+    $('pedal'+d).disabled=!connected[d];
+    $('pedal'+d).setAttribute('aria-label',devices[d]+' sustain pedal');
+    $('pedal'+d).setAttribute('aria-pressed',String(pedals[d]));
+    $('destination'+d).textContent=connected[d]?'New notes → '+(d?'Piano B':scenes[scene].replace('Piano','Piano A')):'Disconnected';
+    for(const b of $('keys'+d).children){
+      b.disabled=!connected[d];b.setAttribute('aria-pressed',String(keys[d].has(+b.dataset.physical)));
+    }
+  }
+  for(let i=0;i<3;i++){
+    const list=$('notes'+i);list.replaceChildren();
+    const pitches=new Map();
+    for(const n of notes)if(n.instrument===i){
+      const id=n.pitch+'-'+n.down;
+      if(!pitches.has(id))pitches.set(id,{n,count:0});
+      pitches.get(id).count++;
+    }
+    for(const {n,count} of pitches.values()){
+      const chip=document.createElement('span');
+      chip.textContent=pitch(n.pitch)+(count>1?' ×'+count:'');
+      chip.title=devices[n.d]+' · '+pitch(n.physical)+(n.down?' held':' sustained');
+      chip.setAttribute('aria-label',chip.title+' → '+chip.textContent);
+      if(!n.down)chip.className='sustain';
+      list.append(chip);
+    }
+    if(!list.children.length)list.innerHTML='<em>Silent</em>';
+    const role=$('role'+i);
+    const waiting=pedals[origin(i)]&&!following[i]&&routed(i);
+    role.textContent=!connected[origin(i)]?'Offline':!routed(i)?(sounding(i)?'Previous scene':'Inactive'):waiting?'Next pedal press':'Current scene';
+    role.classList.toggle('old',!routed(i)&&sounding(i)||waiting);
+  }
+}
+for(let i=-12;i<=12;i++)$('transpose').add(new Option(signed(i),i));
+for(let i=0;i<3;i++){
+  const row=document.createElement('div');row.className='instrument';row.id='inst'+i;
+  row.innerHTML='<div><b>'+instruments[i]+'</b><span class="own">'+devices[origin(i)]+'</span></div>'+
+    '<div class="notes" id="notes'+i+'"></div><div class="role" id="role'+i+'"></div>'+
+    (i===2?'<div class="entry">Upper 61 pedal</div>':'<label class="entry"><span>Pedal on entry</span><select aria-label="'+instruments[i]+' pedal on entry" id="entry'+i+'"><option value="now">Immediate</option><option value="next">Next press</option></select></label>');
+  $('instruments').append(row);
+  if(i<2)$('entry'+i).onchange=e=>{
+    entry[i]=e.target.value;
+    if(!custom&&example==='scene')loadExample();
+    else manual('Saved for the next scene entry.','Changing the rule leaves the current notes and pedal unchanged. Switch away and back to try it.');
+  };
+}
+for(const d of [0,1]){
+  let white=0;
+  for(let n=60;n<=72;n++){
+    const black=pitch(n).includes('♯');
+    const b=document.createElement('button');b.className=black?'black':'white';
+    b.dataset.physical=n;b.textContent=black?'':pitch(n);
+    b.style.left=(white*12.5-(black?3.8:0))+'%';
+    b.setAttribute('aria-label',devices[d]+' '+pitch(n));b.title=pitch(n);
+    if(!black)white++;
+    b.onclick=()=>{
+      if(keys[d].has(n)){
+        const dest=notes.filter(x=>x.down&&x.d===d&&x.physical===n);
+        keyUp(d,n);
+        manual(devices[d]+' released '+pitch(n)+'.',dest.map(x=>instruments[x.instrument]+' '+pitch(x.pitch)+(following[x.instrument]?' stays sustained.':' can decay.')).join(' '));
+      }else{
+        keyDown(d,n);
+        manual(devices[d]+' pressed '+pitch(n)+'.',pitch(n+transpose)+' goes to '+targets(d).map(i=>instruments[i]).join(' and ')+'. Release it by tapping the same key.');
+      }
+    };
+    $('keys'+d).append(b);
+  }
+  $('pedal'+d).onclick=()=>{
+    pedal(d,!pedals[d]);
+    manual(devices[d]+' pedal '+(pedals[d]?'down.':'up.'),pedals[d]?'Release a key to leave its note on the pedal.':'Sustained notes on this pedal can decay. Physically held keys stay active.');
+  };
+  $('link'+d).onclick=()=>{
+    plug(d);manual(devices[d]+(connected[d]?' reconnected.':' unplugged.'),connected[d]?'Play fresh notes on this keyboard. Old attacks and pedals stay cleared.':'Its notes and pedal were cleared. The other keyboard keeps its own state.');
+  };
+}
+$('transpose').onchange=e=>{
+  transpose=+e.target.value;manual('Live transpose is now '+signed(transpose)+'.','Only new attacks use this shift. In this example switching scenes restores the starting transpose of 0.');
+};
+document.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>{
+  changeScene(+b.dataset.scene);manual(scenes[scene]+' selected.','New presses use transpose '+signed(transpose)+'. Existing keys keep their original pitches and destinations. Upper 61 stays on Piano B.');
+});
+$('panic').onclick=()=>{
+  silence();manual('Panic cleared both keyboards.','All current and previous instruments are silent. The scene and transpose stay selected. Play a new note to start again.');
+};
+$('lesson').onchange=loadExample;$('reset').onclick=loadExample;
+$('step').onclick=()=>{
+  if(example==='free'){silence();manual('All notes cleared.','The current scene, transpose and connected keyboards are unchanged.')}
+  else if(custom||stepIndex===2)loadExample();
+  else{stepIndex++;rehearse()}
+};
+loadExample();
+</script>
+</body>
+</html>

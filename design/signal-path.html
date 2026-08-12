@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rindra · Follow one note</title>
+<link rel="stylesheet" href="signal-path.css">
+<script defer src="velocity.js"></script>
+<script defer src="signal-path.js"></script>
+</head>
+<body>
+<header>
+ <div class="row"><img src="logo/rindra.svg" alt="Rindra"><span class="caption">Silent preview</span></div>
+ <nav><a href="first-sound.html">First setup ↗</a><a href="rindra.html">Full rack ↗</a></nav>
+</header>
+<main>
+ <div class="heading">
+  <div><h1>Follow one note</h1><p>See how a C4 reaches the speakers. Select a stage to explore its role.</p></div>
+  <div class="switch" role="group" aria-label="Build to explore">
+   <button id="oneBuild" aria-pressed="true">One instrument</button>
+   <button id="layerBuild" aria-pressed="false">Two layers</button>
+  </div>
+ </div>
+ <section class="canvas" aria-label="Interactive signal path">
+  <div class="controls">
+   <label for="velocity">Velocity <input id="velocity" type="range" min="1" max="127" value="90"><output for="velocity" id="value">90</output></label>
+   <div class="row">
+    <button id="key" class="primary">Hold C4</button>
+    <button id="pedal" aria-pressed="false">Press pedal</button>
+    <button id="panic">Panic</button>
+   </div>
+  </div>
+  <div id="map">
+   <button id="input" class="stage" aria-controls="details">
+    <span class="caption">01 · MIDI input</span>
+    <svg class="keys" viewBox="0 0 119 39" aria-hidden="true">
+     <path fill="currentColor" d="M0 0h15v38H0zM17 0h15v38H17zM34 0h15v38H34zM51 0h15v38H51zM68 0h15v38H68zM85 0h15v38H85zM102 0h15v38h-15z"/>
+     <path id="pressed" fill="currentColor" d="M0 0h15v38H0z"/>
+     <path fill="#10151a" d="M11 0h10v23H11zM28 0h10v23H28zM62 0h10v23H62zM79 0h10v23H79zM96 0h10v23H96z"/>
+    </svg>
+    <strong>Stage 88</strong>
+    <span class="state" id="inputState"></span>
+    <small id="pedalState"></small>
+   </button>
+   <svg class="wire" viewBox="0 0 64 100" preserveAspectRatio="none" aria-hidden="true"><path id="incoming" d="M0 50H64"/></svg>
+   <button id="route" class="stage" aria-controls="details">
+    <span class="caption">02 · Routing</span>
+    <svg class="routes" viewBox="0 0 72 38" aria-hidden="true">
+     <path id="branches" fill="none" stroke="currentColor" stroke-width="2"/>
+     <circle cx="6" cy="19" r="5"/><circle id="branchA" cx="65" cy="19" r="5"/><circle id="branchB" cx="65" cy="32" r="5"/>
+    </svg>
+    <strong id="routeName"></strong>
+    <span class="state" id="routeState"></span>
+    <small>Transpose 0</small>
+   </button>
+   <svg class="wire" viewBox="0 0 64 260" preserveAspectRatio="none" aria-hidden="true">
+    <path id="toPiano"/><path id="toStrings" class="strings"/>
+   </svg>
+   <div class="workers">
+    <button id="piano" class="stage" aria-controls="details">
+     <span class="caption">03 · Instrument A</span>
+     <span class="name"><strong>Concert Grand</strong><small>−9 dB</small></span>
+     <span class="state" id="pianoState"></span>
+     <small>Velocity 1–127 · Linear</small>
+    </button>
+    <button id="strings" class="stage strings" aria-controls="details" hidden>
+     <span class="caption">03 · Instrument B</span>
+     <span class="name"><strong>Studio Strings</strong><small>−18 dB</small></span>
+     <span class="state" id="stringsState"></span>
+     <small>Velocity 80–127 · Gradual</small>
+    </button>
+   </div>
+   <svg class="wire" viewBox="0 0 64 260" preserveAspectRatio="none" aria-hidden="true">
+    <path id="fromPiano"/><path id="fromStrings" class="strings"/>
+   </svg>
+   <button id="main" class="stage" aria-controls="details">
+    <span class="caption">04 · Main</span>
+    <svg class="speakers" viewBox="0 0 72 38" aria-hidden="true">
+     <g fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="1" width="25" height="36" rx="4"/><rect x="44" y="1" width="25" height="36" rx="4"/>
+     <circle cx="15.5" cy="23" r="7"/><circle cx="56.5" cy="23" r="7"/></g>
+     <circle cx="15.5" cy="9" r="2.5"/><circle cx="56.5" cy="9" r="2.5"/>
+    </svg>
+    <strong>Stereo mix</strong>
+    <span class="state" id="mainState"></span>
+    <small>Built-in audio · 1–2</small>
+   </button>
+  </div>
+  <div class="feedback">
+   <p id="message" role="status"></p>
+   <div class="row"><button id="fault" hidden>Stop strings</button><button id="reset">Reset</button></div>
+  </div>
+ </section>
+ <div class="notes">
+  <section id="details" aria-live="polite"><h2 id="part"></h2><p id="description"></p><a id="related"></a></section>
+  <section><h2 id="goal"></h2><p id="check"></p><a id="study"></a></section>
+ </div>
+</main>
+<footer><span>Simulated notes and signals · No hardware or plugins connected</span>
+ <nav><a href="first-playable.md">Build plan ↗</a><a href="rust-architecture.md">Rust architecture ↗</a></nav>
+</footer>
+</body>
+</html>

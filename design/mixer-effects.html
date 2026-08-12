@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rindra · Mixer effects</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101317;--panel:#191e24;--line:#323b46;--ink:#f1f4f8;--sub:#b3c0cf;--mint:#68e3be;--blue:#97c9ff;--gold:#ffca81;font:15px/1.4 "Noto Sans",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+body{max-width:1170px;margin:auto;padding:0 26px 16px}
+h1,h2,h3,p{margin:0}
+h1{font-size:30px;letter-spacing:-1px}h2{font-size:20px;letter-spacing:-.5px}h3{font-size:15px}
+header,.row,.between,nav,footer{display:flex;align-items:center;gap:12px}
+header,.between,footer{justify-content:space-between}
+header{height:58px;border-bottom:1px solid var(--line)}
+header img{width:96px}
+small,header,p,footer,.sub{font-size:13px;color:var(--sub)}
+a{color:var(--mint);text-decoration:none}a:hover{text-decoration:underline}
+button,input,select{font:inherit;cursor:pointer;color:inherit}
+button,select{font-size:13px;font-weight:580;background:#232a32;border:1px solid #3b4653;border-radius:8px;padding:8px 12px}
+button:hover,select:hover{border-color:var(--accent,var(--mint))}
+:focus-visible{outline:2px solid white;outline-offset:3px}
+.top{margin:18px 0}
+nav{gap:4px;padding:4px;border:1px solid var(--line);background:#151a20;border-radius:10px}
+nav button{color:var(--sub);background:transparent;border-color:transparent;min-width:103px;font-size:14px}
+nav button[aria-pressed=true]{color:#a3f4d9;background:#214139;border-color:#397769}
+main{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+article{--accent:var(--mint);--wash:#1b302e;--edge:#396559;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-width:0}
+article+article{--accent:var(--blue);--wash:#1c2b3c;--edge:#3e5b7b}
+.heading{padding:16px 20px;background:var(--wash);color:var(--accent);border-bottom:1px solid var(--edge)}
+svg{width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7}
+.heading svg{width:24px;height:24px}
+.group{padding:15px 20px}
+.group .between{min-height:34px}
+.scope{color:var(--accent);background:#12191f}
+select{padding:6px 9px;max-width:100%}
+.send{display:grid;grid-template-columns:116px 1fr 62px;align-items:center;gap:14px;font-size:14px;margin-top:8px;min-height:35px}
+input[type=range]{accent-color:var(--accent);width:100%;min-width:0;margin:0;height:28px}
+output{text-align:right;font-size:13px;color:var(--accent);font-weight:600}
+.bypassed .send output{color:var(--sub)}
+.bypassed .send input{accent-color:#a5afba}
+.sectionTitle{font-size:11px;color:var(--sub);letter-spacing:1.25px;text-transform:uppercase;font-weight:640}
+.chain{padding:12px 20px 4px;border-top:1px solid var(--line)}
+.fx{display:grid;grid-template-columns:minmax(0,1fr) 58px;align-items:center;gap:10px;min-height:53px}
+.fx+.fx{border-top:1px solid #2e353e}
+.fx .openEffect{display:flex;align-items:center;text-align:left;gap:11px;background:transparent;padding:8px 6px 8px 0;border-color:transparent;font-size:14px}
+.fx .openEffect:hover{background:#242d36;border-color:var(--line)}
+.fx .openEffect svg{color:var(--sub)}
+.fx:has([aria-pressed=true]) .openEffect svg,.openEffect .edit{color:var(--accent)}
+.openEffect .edit{font-size:13px}
+.openEffect small{margin-left:auto;font-weight:450}
+.fx .power{color:var(--sub);padding:6px}
+.fx .power[aria-pressed=true]{color:var(--accent);background:var(--wash);border-color:var(--edge)}
+.timing{padding:14px 20px;background:#15191e;border-top:1px solid var(--line);font-size:13px}
+.timing strong{color:var(--accent);font-size:14px}
+.timing p{margin-top:4px}
+#guide{padding:13px 18px;margin-top:14px;gap:14px;background:#1b2027;border:1px solid var(--line);border-radius:11px}
+#guide svg{color:var(--gold)}
+#guide h3{font-size:14px}
+#guide p{margin-top:2px}
+footer{margin-top:13px;font-size:12px;flex-wrap:wrap}
+footer .row{gap:16px}
+@media(min-width:851px) and (max-height:805px){
+ header{height:49px}header img{width:88px}.top{margin:12px 0}h1{font-size:27px}.heading{padding-block:12px}.group{padding-block:11px}.send{margin-top:5px;min-height:32px}.fx{min-height:47px}.chain{padding-top:10px}.timing{padding-block:10px}#guide{margin-top:11px;padding-block:10px}footer{margin-top:10px}
+}
+@media(max-width:985px){
+ body{padding-inline:14px}.group,.chain,.heading,.timing{padding-inline:14px}
+ main,.fx,.send{gap:9px}.fx{grid-template-columns:1fr 52px}.send{grid-template-columns:112px 1fr 58px}
+ .fx .openEffect{gap:7px}.top p{max-width:46ch}
+}
+@media(max-width:850px){
+ body{max-width:630px}main{grid-template-columns:1fr;gap:16px}.top{align-items:start;flex-direction:column;gap:10px;margin:13px 0}
+ h1{font-size:26px}.top p{max-width:none}nav{flex:1}nav button{min-width:0;flex:1}
+ .switcher{width:100%;gap:8px}#guide{padding:12px;align-items:start}header{font-size:12px;height:50px}
+ header img{width:86px}.fx button{min-height:36px}.send{min-height:37px}.heading{padding-block:12px}
+}
+@media(max-width:420px){
+ body{padding-inline:9px}.heading,.group,.chain,.timing{padding-inline:11px}.fx svg{display:none}
+ .fx{grid-template-columns:1fr 46px;gap:5px}.fx .openEffect,.openEffect small,.openEffect .edit{font-size:12px}
+ .heading h2{font-size:17px}.heading small{font-size:12px}.heading .row,.send,.between{gap:7px}
+ .send{font-size:13px;grid-template-columns:102px 1fr 52px}output{font-size:12px}button,select{padding-inline:7px}
+ .timing .between,.group .between{flex-wrap:wrap}.sectionTitle{font-size:10px}h3{font-size:14px}.top{gap:10px}
+}
+</style>
+<link rel="stylesheet" href="effect-editor.css">
+</head>
+<body>
+<header><img src="logo/rindra.svg" alt="Rindra"><span>Mixer study · 14</span></header>
+<div class="top between">
+ <div><h1>Mixer effects</h1><p>Open an effect to edit its sound. Each mix has its own settings.</p></div>
+ <div class="row switcher">
+  <nav aria-label="Scene"><button data-scene="0">Verse</button><button data-scene="1">Chorus</button></nav>
+  <button id="reset">Reset example</button>
+ </div>
+</div>
+<main aria-label="Mix comparison"></main>
+<div id="guide" class="row" role="status" aria-atomic="true">
+ <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+ <div><h3>Console return · Headphones only</h3><p id="outcome"></p></div>
+</div>
+<footer><span>Silent preview · Estimated effect delay at 48 kHz · No devices connected</span><div class="row"><a href="audio-routing.html#advanced">Audio routing</a><a href="mixer-effects.md">Design notes ↗</a></div></footer>
+<dialog id="editor" aria-labelledby="editorTitle"></dialog>
+<script src="effect-plots.js"></script>
+<script src="effect-editor.js"></script>
+<script>
+const names=['Main','Headphones']
+const scenes=['Verse','Chorus']
+const sources=['Concert Grand','Studio strings']
+const icons={
+ main:'M4 3h16v18H4zM10 7h4M15.5 14a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
+ headphones:'M3 16v-4a9 9 0 0 1 18 0v4M3 13h5v8H6a3 3 0 0 1-3-3zM21 13h-5v8h2a3 3 0 0 0 3-3z',
+ room:'M2 4v16M6 6v12M10 8v8M14 9v6M18 10v4M22 11v2',
+ eq:'M2 7h5m4 0h11M2 17h11m4 0h5M7 4h4v6H7zM13 14h4v6h-4z',
+ comp:'M3 21 12 12 21 9M3 3v18h18',
+ limit:'M2 18h4l3-10 3 10 3-10 4 10h3M2 4h20'
+}
+const icon=id=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[id]+'"/></svg>'
+const effects=EffectEditor.effects
+function panel(i){
+ const mix=names[i]
+ return `<article id="mix${i}" aria-label="${mix}">
+  <div class="heading between">
+   <div class="row">${icon(i?'headphones':'main')}<h2>${mix}</h2></div>
+   <small>${i?'Player · 3–4':'Audience · 1–2'}</small>
+  </div>
+  <div class="group">
+   <div class="between"><h3>Reverb sends</h3>${i?'<span class="sub">All scenes</span>':
+    '<select class="scope" aria-label="Main reverb sends"><option value="shared">Shared across scenes</option><option value="local">This scene only</option></select>'}</div>
+   ${sources.map((src,k)=>`<label class="send"><span>${src}</span>
+    <input id="send${i}${k}" aria-label="${mix} · ${src} reverb" type="range" min="-49" max="0"><output for="send${i}${k}"></output></label>`).join('')}
+  </div>
+  <div class="chain">
+   <div class="between"><span class="sectionTitle">Mix processing · All scenes</span><span class="sub" data-active></span></div>
+   ${effects.map(fx=>`<div class="fx">
+    <button class="openEffect" aria-haspopup="dialog" aria-label="Edit ${mix} ${fx.name}">${icon(fx.icon)}${fx.name}<small></small><span class="edit">Edit ↗</span></button>
+    <button class="power" aria-label="${mix} · ${fx.name}"></button></div>`).join('')}
+  </div>
+  <div class="timing"><div class="between"><b>Added delay on direct sound</b><strong></strong></div><p></p></div>
+ </article>`
+}
+document.querySelector('main').innerHTML=names.map((_,i)=>panel(i)).join('')
+const panels=[...document.querySelectorAll('article')]
+const sceneButtons=[...document.querySelectorAll('[data-scene]')]
+const scope=document.querySelector('.scope')
+let scene, mixes, custom
+function reset(){
+ scene=0
+ mixes=[
+  {sends:[-21,-15],enabled:[true,true,false,false],units:EffectEditor.createMix(0)},
+  {sends:[-30,-24],enabled:[false,false,false,false],units:EffectEditor.createMix(1)}
+ ]
+ custom=[{use:false,sends:null},{use:true,sends:[-9,-12]}]
+ render()
+}
+function sends(i){
+ return i===0&&custom[scene].use ? custom[scene].sends : mixes[i].sends
+}
+function db(v){return v===-49?'Off':(v<0?'−':'')+Math.abs(v)+' dB'}
+function describe(i){
+ const mix=mixes[i]
+ if(!mix.enabled[0])return 'Reverb bypassed. The send levels are stored.'
+ const active=sources.filter((_,k)=>sends(i)[k]!==-49)
+ if(!active.length)return 'Both reverb sends are off. Direct sound continues.'
+ if(active.length===1)return active[0]+' is the only reverb source.'
+ return 'Piano and strings share one reverb in this mix.'
+}
+function render(){
+ sceneButtons.forEach((button,i)=>button.setAttribute('aria-pressed',i===scene))
+ scope.value=custom[scene].use?'local':'shared'
+ panels.forEach((panel,i)=>{
+  const mix=mixes[i]
+  panel.classList.toggle('bypassed',!mix.enabled[0])
+  panel.querySelectorAll('input').forEach((input,k)=>{
+   const value=sends(i)[k]
+   input.value=value
+   input.nextElementSibling.value=db(value)
+   input.setAttribute('aria-valuetext',db(value))
+  })
+  panel.querySelectorAll('.fx').forEach((row,j)=>{
+   const button=row.querySelector('.power')
+   button.setAttribute('aria-pressed',mix.enabled[j])
+   button.textContent=mix.enabled[j]?'On':'Off'
+   row.querySelector('small').textContent=EffectEditor.summary(mix.units[j])
+  })
+  panel.querySelector('[data-active]').textContent=mix.enabled.filter(Boolean).length+' of 4 on'
+  const ms=mix.enabled[3]?EffectEditor.active(mix.units[3]).lookahead:0
+  panel.querySelector('.timing strong').textContent=ms+' ms · '+(ms*48)+' frames'
+  panel.querySelector('.timing p').textContent=describe(i)
+ })
+ document.querySelector('#outcome').textContent=scenes[scene]+(custom[scene].use?' uses its own':' uses the shared')+' Main sends. The console return stays out of both reverbs and never reaches Main.'
+}
+sceneButtons.forEach((button,i)=>button.onclick=()=>{scene=i;render()})
+scope.onchange=()=>{
+ const local=custom[scene]
+ local.use=scope.value==='local'
+ if(local.use&&!local.sends)local.sends=mixes[0].sends.slice()
+ render()
+}
+panels.forEach((panel,i)=>{
+ panel.querySelectorAll('input').forEach((input,k)=>input.oninput=()=>{
+  sends(i)[k]=+input.value
+  render()
+ })
+ panel.querySelectorAll('.fx').forEach((row,j)=>{
+  row.querySelector('.openEffect').onclick=()=>openEditor(i,j)
+  row.querySelector('.power').onclick=()=>{
+   mixes[i].enabled[j]=!mixes[i].enabled[j]
+   render()
+  }
+ })
+})
+function openEditor(i,j){
+ const hash='#'+(i?'headphones-':'')+effects[j].id
+ if(location.hash!==hash)history.replaceState(null,'',hash)
+ EffectEditor.open(mixes[i],j,names[i],render)
+}
+function fromHash(){
+ const i=location.hash.startsWith('#headphones-')?1:0
+ const j=effects.findIndex(fx=>location.hash==='#'+(i?'headphones-':'')+fx.id)
+ if(j>=0)openEditor(i,j)
+ else document.querySelector('#editor').close()
+}
+document.querySelector('#reset').onclick=reset
+window.addEventListener('hashchange',fromHash)
+reset()
+fromHash()
+</script>
+</body>
+</html>

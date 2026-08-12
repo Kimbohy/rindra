@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="465" viewBox="-6 -47 480 155" role="img" aria-labelledby="title desc">
+  <title id="title">rindra</title>
+  <desc id="desc">The word rindra on one line. Four teal keys form the first three letters. Two black keys rise from their baseline.</desc>
+  <g id="rin" fill="#0b9c7f">
+    <path id="r" d="M0 98V2Q0 0 2 0H23Q25 0 25 2V9Q29 0 36 0H44Q46 0 46 2V26Q46 28 44 28H29Q27 28 27 30V98Q27 100 25 100H2Q0 100 0 98Z"/>
+    <path id="i" d="M51 2Q51 0 53 0H80Q82 0 82 2V98Q82 100 80 100H57Q55 100 55 98V30Q55 28 53 28Q51 28 51 26Z"/>
+    <circle id="dot" cx="68.5" cy="-26" r="15" fill="#0b9c7f"/>
+    <g id="n">
+      <path d="M89 98V2Q89 0 91 0H125.5Q127.5 0 127.5 2V26Q127.5 28 125.5 28H118Q116 28 116 30V98Q116 100 114 100H91Q89 100 89 98Z"/>
+      <path d="M132.5 2Q132.5 0 134.5 0H159Q171 0 171 12V98Q171 100 169 100H146Q144 100 144 98V30Q144 28 142 28H134.5Q132.5 28 132.5 26Z"/>
+    </g>
+    <!-- All six keys end at y=100. The black key bevels face up. -->
+    <g id="black-keys">
+      <g id="under-r" transform="translate(30 0)">
+        <path fill="#07090e" d="M0 100V34Q0 30 4 30H18Q22 30 22 34V100Z"/>
+        <path fill="#161d26" d="M1.5 100V38L3 33H19L20.5 38V100Z"/>
+        <path fill="#435063" d="M1.5 38L2.7 33Q3 32 4 32H18Q19 32 19.3 33L20.5 38Z"/>
+      </g>
+      <g id="under-n" transform="translate(119 0)">
+        <path fill="#07090e" d="M0 100V34Q0 30 4 30H18Q22 30 22 34V100Z"/>
+        <path fill="#161d26" d="M1.5 100V38L3 33H19L20.5 38V100Z"/>
+        <path fill="#435063" d="M1.5 38L2.7 33Q3 32 4 32H18Q19 32 19.3 33L20.5 38Z"/>
+      </g>
+    </g>
+  </g>
+  <g id="dra" fill="#12151b" fill-rule="evenodd" transform="translate(180 0)">
+    <path id="d" d="M76 -35Q76 -38 79 -38H101Q104 -38 104 -35V97Q104 100 101 100H80Q77 100 77 97V88Q66 102 46 102C19 102 0 80 0 50S19 -2 46 -2Q65 -2 76 11ZM76 50C76 34 66 23 52 23S28 34 28 50 38 77 52 77 76 66 76 50Z"/>
+    <path id="second-r" transform="translate(116 0)" d="M0 97V3Q0 0 3 0H24Q27 0 27 3V17Q35 0 55 0Q58 0 58 3V24Q58 27 55 27H53Q28 27 28 55V97Q28 100 25 100H3Q0 100 0 97Z"/>
+    <path id="a" transform="translate(184 0)" d="M76 11V3Q76 0 79 0H101Q104 0 104 3V97Q104 100 101 100H80Q77 100 77 97V88Q66 102 46 102C19 102 0 80 0 50S19 -2 46 -2Q65 -2 76 11ZM76 50C76 34 66 23 52 23S28 34 28 50 38 77 52 77 76 66 76 50Z"/>
+  </g>
+</svg>

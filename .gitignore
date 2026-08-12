@@ -1,0 +1,3 @@
+# Keep build products and private rehearsal material local to this project.
+/target/
+/.rindra-local/

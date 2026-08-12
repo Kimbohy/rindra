@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rindra · MIDI routing study</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#65e2bc;--sub:#acb6c4;--line:#303640;--panel:#171a1f;font:15px/1.5 "Noto Sans",system-ui,sans-serif;background:#101215;color:#eef1f6;font-variant-numeric:tabular-nums}
+body{margin:auto;max-width:1230px;padding:0 4vw 28px}
+header,.row,.controls,.choice,.notes,.details,.heading,footer{display:flex;align-items:center;gap:12px}
+header,.row,.heading,footer{justify-content:space-between}
+header{height:68px;border-bottom:1px solid var(--line)}
+header img{width:106px}
+header,footer,small,p{font-size:13px;color:var(--sub)}
+h1,h2,p{margin:0}h1{font-size:29px;letter-spacing:-1px}h2{font-size:16px}
+.heading{margin:20px 0}
+button,input{font:inherit;accent-color:var(--mint);cursor:pointer}
+button{background:#252a32;border:1px solid transparent;border-radius:7px;padding:7px 14px;font-size:14px;color:inherit;font-weight:580}
+button:hover{border-color:var(--sub)}
+:focus-visible{outline:2px solid white;outline-offset:2px}
+.choice{background:#0c0f12;padding:4px;border:1px solid var(--line);gap:3px;border-radius:11px}
+.choice button{flex:1;white-space:nowrap;background:none;color:var(--sub)}
+.choice [aria-pressed=true]{background:#203e35;color:var(--mint)}
+.panel,article{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:19px}
+.controls{justify-content:space-between;padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:18px;gap:4%}
+.power{flex:1}
+input[type=range]{width:100%;margin:7px 0 0;display:block}
+.notes{gap:6px}.notes [aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
+output,#keyName{font-size:17px;color:var(--mint);font-weight:650}
+.guide{font-size:13px;color:var(--sub);margin:10px 0}
+#zones{height:94px}
+.lane{height:27px;margin-top:4px;background:#101215;border-radius:4px;position:relative;overflow:hidden}
+.zone{position:absolute;height:100%;background:color-mix(in srgb,var(--c) 14%,#15181e);border-inline:2px solid var(--c);color:var(--c);font-size:12px;padding:4px 7px;font-weight:600;white-space:nowrap;border-radius:4px}
+.zone.lit{background:color-mix(in srgb,var(--c) 30%,#15181e);color:white}
+#keys{height:clamp(72px,10vh,110px);display:flex;position:relative;margin-top:7px}
+#keys button{padding:0;border-radius:0 0 3px 3px;min-width:0}
+.natural{flex:1;background:#e1e6ed;border:0;border-right:1px solid #545e6b;border-bottom:4px solid #9ba5b3;color:#343d49;display:flex;align-items:end;justify-content:center;font-size:10px}
+.sharp{position:absolute;z-index:1;height:60%;background:#171b21;box-shadow:inset 0 -4px #434953,0 1px 3px #0006}
+#keys button:hover{background:#a3edd6}
+#keys [aria-pressed=true]{background:var(--mint);border-bottom-color:#2d9982;box-shadow:inset 0 -4px #2d9982}
+#keys :focus-visible{outline-color:#798cff;z-index:2}
+#keys .sharp:focus-visible{z-index:3}
+.details{justify-content:space-between;margin:18px 0 12px}
+#layers{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+article{padding:15px}
+article.active{border-color:var(--c);background:color-mix(in srgb,var(--c) 6%,var(--panel))}
+article b{color:var(--c)}
+article strong{font-size:14px;display:block;margin-top:14px}
+article small{display:block}
+.bar{background:#343943;height:5px;border-radius:6px;margin-top:8px}
+.bar div{background:var(--c);height:100%;border-radius:inherit}
+footer{margin-top:15px}
+a{color:var(--mint);white-space:nowrap}
+@media(max-width:930px){.controls{flex-wrap:wrap;gap:12px}.response{width:100%}.rail{overflow-x:auto;padding-bottom:5px}#diagram{min-width:780px}#layers{grid-template-columns:1fr 1fr}.details,.heading,footer{align-items:start;flex-direction:column}.heading{gap:8px}.panel{padding:14px}.power{min-width:175px}.zone{font-size:11px}}
+@media(max-width:540px){.choice{width:100%}article{padding:11px}article b,article strong{font-size:13px}article small{font-size:11px}.notes{width:100%}.notes button{flex:1}#layers{gap:7px}h1{font-size:25px}header img{width:90px}.row{flex-wrap:wrap}}
+details{margin:18px 0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 19px;scroll-margin:12px}
+summary{cursor:pointer;letter-spacing:-.2px;font-weight:650}
+summary::marker{color:var(--mint)}
+.setup{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:18px 0}
+.setup section{background:#101215;border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.setup .choice{flex-wrap:wrap;gap:3px}
+.setup .choice button{padding:7px;font-size:13px}
+.setup input[type=range]{margin:0}
+#grandLevel{color:var(--mint)}#stringLevel{color:#b59aff}
+select{font:inherit;border:1px solid #404650;background:#242931;border-radius:7px;padding:7px;cursor:pointer}
+.route{border-top:1px solid var(--line);display:grid;grid-template-columns:1.05fr 1.15fr 1.45fr 1fr;align-items:center;gap:14px;font-size:14px;padding:13px 0}
+.route b{color:var(--c)}
+.route span,.route label{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.route small{display:block;margin:0 0 4px}
+.route em{font-style:normal;color:var(--mint);font-weight:600}
+.route output{font-size:14px}
+@media(max-width:980px){.setup{grid-template-columns:1fr}.route{grid-template-columns:1fr 1fr}.route label{gap:5px}}
+@media(max-width:540px){details{padding:14px}.route{font-size:13px;gap:10px}.route b{grid-column:1/-1}.route>div:nth-child(3){grid-row:3;grid-column:1/-1}.route output{font-size:13px}#reset{padding:5px 7px}}
+</style>
+<header><img src="logo/rindra.svg" alt="rindra"><span>Routing study · Silent preview</span></header>
+<div class="heading"><h1>One key, multiple sounds</h1>
+<div class="choice" aria-label="MIDI input" role="group"><button id="stage">Stage 88</button><button id="upper">Upper 61</button></div></div>
+<div class="panel">
+<div class="controls">
+<div class="notes" id="examples" aria-label="Example notes" role="group"></div>
+<div class="power"><div class="row"><label for="velocity">Attack velocity</label><output for="velocity" id="value"></output></div>
+<input type="range" min="1" max="127" value="90" id="velocity"></div>
+<div class="choice response" role="group" aria-label="Strings entry"><button id="immediate">Immediate</button><button id="gradual">Gradual</button></div>
+</div>
+<div class="row"><h2>Key zones &nbsp; <span id="keyName"></span></h2><small>Channel 1 · Select any key</small></div>
+<div class="rail"><div id="diagram"><div id="zones"></div><div id="keys"></div></div></div>
+</div>
+<div class="details"><h2>Velocity sent to each instrument</h2><p id="explanation"></p></div>
+<div id="layers" aria-live="polite"></div>
+<details id="controllers">
+<summary>Pedals, external controls and transpose</summary>
+<div class="setup">
+ <section>
+  <h2>1 · Sustain pedals</h2>
+  <p>Each instrument can listen to one pedal. Try assigning Tonewheel B3 to Stage 88, then press that pedal.</p>
+  <div class="choice" role="group" aria-label="Simulate pedal presses">
+   <button id="lowerPedal" aria-pressed="false">Stage 88 · Up</button>
+   <button id="upperPedal" aria-pressed="false">Upper 61 · Up</button>
+  </div>
+ </section>
+ <section>
+  <h2>2 · External controller</h2>
+  <div class="row"><label for="knob">Knob 1 · CC 21</label><output for="knob" id="cc"></output></div>
+  <input type="range" id="knob" min="0" max="127" value="50">
+  <div class="row"><span>Concert Grand</span><b id="grandLevel"></b></div>
+  <div class="row"><span>Studio Strings</span><b id="stringLevel"></b></div>
+  <p>One knob moves two main faders in opposite directions. Headphone levels stay fixed. <a href="midi-learn.html#learn" target="_blank" rel="noopener">Try MIDI Learn ↗</a></p>
+ </section>
+ <section>
+  <h2>3 · Global transpose</h2>
+  <label class="row">Semitones <select id="global"></select></label>
+  <p>Every instrument starts on Global. Off keeps the played pitch. Custom replaces Global with a fixed shift.</p>
+ </section>
+</div>
+<div class="row"><h2>Instrument settings</h2><button id="reset">Reset controls</button></div>
+<p class="guide">The output column previews a new attack on the key selected above. Key zones always follow the physical keys.</p>
+<div id="assignments"></div>
+<p class="guide">Silent simulation · Pedal indicators show the routed signal. No notes are held and no hardware is connected.</p>
+</details>
+<footer><span>Try C4 on Stage 88 at 79, 80 and 110.</span><a href="midi-engine.html">Try held notes and sustain</a><a href="rindra.html#velocity">Edit the velocity curve</a></footer>
+<script src="velocity.js"></script>
+<script>
+// Design illustration for a single note. No MIDI devices or plugin access.
+const $=id=>document.getElementById(id)
+const layers=[
+ {name:'Electric Bass',board:0,low:21,high:47,color:'#f18c9e'},
+ {name:'Concert Grand',board:0,low:48,high:108,color:'#65e2bc'},
+ {name:'Studio Strings',board:0,low:60,high:108,color:'#b59aff',strings:true},
+ {name:'Tonewheel B3',board:1,low:36,high:96,color:'#ffbb71'}
+]
+let board=0,note=60,gradual=true
+const label=n=>['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][n%12]+(Math.floor(n/12)-1)
+const white=n=>!label(n).includes('♯')
+const pressed=(el,b)=>el.setAttribute('aria-pressed',b)
+function key(n,style){
+ const button=document.createElement('button')
+ button.className=style
+ button.title=label(n)
+ button.setAttribute('aria-label',label(n))
+ button.dataset.note=n
+ button.textContent=style==='sample'||n%12===0?label(n):''
+ button.onclick=()=>{note=n;draw();if(style==='sample')centerKey()}
+ return button
+}
+for(const n of [47,48,60]) $('examples').append(key(n,'sample'))
+function keyboard(which){
+ board=which
+ const low=board?36:21,high=board?96:108
+ note=Math.min(high,Math.max(note,low))
+ const notes=Array.from({length:high-low+1},(_,i)=>i+low)
+ const total=notes.filter(white).length
+ const position=n=>100*notes.filter(x=>white(x)&&x<n).length/total
+ $('keys').replaceChildren()
+ for(const n of notes){
+   const btn=key(n,white(n)?'natural':'sharp')
+   if(!white(n))Object.assign(btn.style,{left:position(n)-32/total+'%',width:64/total+'%'})
+   $('keys').append(btn)
+ }
+ $('zones').innerHTML=layers.filter(t=>t.board===board).map(t=>{
+   const start=position(t.low),end=position(t.high+1)
+   return '<div class="lane"><div class="zone" style="--c:'+t.color+';left:'+start+'%;width:'+(end-start)+'%">'+t.name+'</div></div>'
+ }).join('')
+ $('zones').style.height=board?'27px':'94px'
+ pressed($('stage'),!board);pressed($('upper'),!!board)
+ draw()
+ centerKey()
+}
+function centerKey(){
+ const rail=document.querySelector('.rail')
+ const chosen=document.querySelector('#keys [aria-pressed=true]')
+ rail.scrollLeft=chosen.offsetLeft-rail.clientWidth/2
+}
+function matches(t){
+ return t.board===board&&note>=t.low&&note<=t.high&&(!t.strings||+$('velocity').value>=80)
+}
+function draw(){
+ const v=+$('velocity').value
+ $('value').textContent=v
+ $('keyName').textContent=label(note)
+ pressed($('immediate'),!gradual);pressed($('gradual'),gradual)
+ document.querySelectorAll('[data-note]').forEach(el=>pressed(el,+el.dataset.note===note))
+ const blocked=updateControls()
+ const zones=document.querySelectorAll('.zone')
+ layers.filter(t=>t.board===board).forEach((t,i)=>zones[i].classList.toggle('lit',matches(t)&&!blocked.has(t)))
+ $('explanation').textContent=board?'Upper 61 plays organ independently.':note<60?'Strings start at C4.':v<80?'Below 80, the piano plays alone.':gradual?'Strings enter softly at 80 and reach normal response at 110.':'Strings receive the original velocity from 80 onward.'
+ $('layers').innerHTML=layers.map(t=>{
+   const out=matches(t)&&!blocked.has(t)?(t.strings?Velocity.send({min:80,max:127,full:110,curve:0,gradual},v):v):0
+   const status=blocked.has(t)?'Out of range':out?'Velocity '+out:t.board!==board?'Other keyboard':note<t.low||note>t.high?'Outside range':'Below 80'
+   return '<article class="'+(out?'active':'')+'" style="--c:'+t.color+'"><b>'+t.name+'</b><small>'+label(t.low)+' – '+label(t.high)+' · '+(t.strings?'80':'1')+'–127</small><strong>'+status+'</strong><div class="bar"><div style="width:'+100*out/127+'%"></div></div></article>'
+ }).join('')
+}
+$('stage').onclick=()=>keyboard(0)
+$('upper').onclick=()=>keyboard(1)
+$('velocity').oninput=draw
+$('immediate').onclick=()=>{gradual=false;draw()}
+$('gradual').onclick=()=>{gradual=true;draw()}
+// Examples of proposed controls. Each row maps a pedal independently.
+const signed=n=>n>0?'+'+n:String(n)
+function shifts(limit){
+ return Array.from({length:2*limit+1},(_,i)=>'<option value="'+(i-limit)+'">'+signed(i-limit)+'</option>').join('')
+}
+$('global').innerHTML=shifts(12)
+const pedalButtons=[$('lowerPedal'),$('upperPedal')]
+const pedals=[false,false]
+const assignments=layers.map((t,i)=>{
+ const row=document.createElement('div')
+ row.className='route'
+ row.style.setProperty('--c',t.color)
+ row.innerHTML='<b>'+t.name+'</b>'+
+  '<div><small>Pedal source</small><span><select aria-label="'+t.name+' pedal"><option value="-1">Off</option><option value="0">Stage 88</option><option value="1">Upper 61</option></select><em></em></span></div>'+
+  '<div><small>Transpose</small><span><select aria-label="'+t.name+' transpose"><option>Global</option><option>Off</option><option>Custom</option></select><select aria-label="'+t.name+' semitones">'+shifts(24)+'</select></span></div>'+
+  '<div><small>Output note</small><output></output></div>'
+ $('assignments').append(row)
+ const [pedal,mode,shift]=row.querySelectorAll('select')
+ return {row,pedal,mode,shift}
+})
+function updateControls(){
+ const blocked=new Set()
+ const n=+$('knob').value
+ $('cc').textContent=n
+ $('grandLevel').textContent=(-3-15*n/127).toFixed(1)+' dB'
+ $('stringLevel').textContent=(-24+21*n/127).toFixed(1)+' dB'
+ pedalButtons.forEach((b,i)=>{
+  pressed(b,pedals[i])
+  b.textContent=(i?'Upper 61':'Stage 88')+' · '+(pedals[i]?'Down':'Up')
+ })
+ assignments.forEach(({row,pedal,mode,shift},i)=>{
+  shift.hidden=mode.value!=='Custom'
+  const delta=mode.value==='Global'?+$('global').value:mode.value==='Custom'?+shift.value:0
+  const pitch=note+delta
+  if(matches(layers[i])&&(pitch<0||pitch>127))blocked.add(layers[i])
+  row.querySelector('em').textContent=pedals[+pedal.value]?'Down':''
+  row.querySelector('output').textContent=!matches(layers[i])?'Inactive':pitch<0||pitch>127?'Out of range':label(note)+' → '+label(pitch)
+ })
+ return blocked
+}
+function resetControls(){
+ $('global').value=0
+ $('knob').value=50
+ pedals.fill(false)
+ assignments.forEach(({pedal,mode,shift},i)=>{
+  pedal.value=[-1,0,0,-1][i]
+  mode.value='Global'
+  shift.value=0
+ })
+ draw()
+}
+pedalButtons.forEach((button,i)=>button.onclick=()=>{pedals[i]=!pedals[i];updateControls()})
+$('reset').onclick=resetControls
+$('controllers').oninput=draw
+function openControls(){
+ if(location.hash==='#controllers'){
+  $('controllers').open=true
+  $('controllers').scrollIntoView()
+ }
+}
+window.addEventListener('hashchange',openControls)
+keyboard(0)
+resetControls()
+openControls()
+</script>
+</html>

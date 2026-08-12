@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rindra · Saving a performance</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101317;--panel:#191e24;--line:#343d47;--ink:#f1f4f8;--sub:#b3c0cf;--mint:#68e3be;--blue:#97c9ff;--gold:#ffca81;--lilac:#c6afff;font:15px/1.45 "Noto Sans",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+body{max-width:1170px;margin:0 auto;padding:0 26px 26px}
+header,footer,.row,.top,nav,.heading,.tools,.slot,.action,.summary,.status{display:flex;gap:12px;align-items:center}
+header,footer,.top,.summary,.heading,.slot,.action{justify-content:space-between}
+header{height:67px;border-bottom:1px solid var(--line)}
+header img{width:102px}
+header,footer,.sub,small,aside p{font-size:13px;color:var(--sub)}
+a{color:var(--mint);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(25px,3vw,34px);line-height:1.2;letter-spacing:-1.2px}
+h2{font-size:19px;letter-spacing:-.5px;line-height:1.28}
+h3{font-size:14px;font-weight:640}
+.top{margin:20px 0}
+.top .sub{margin-top:4px}
+button,select{font:inherit;font-size:14px;font-weight:580;color:inherit;border:1px solid #3b4653;background:#232a32;border-radius:8px;padding:10px 15px;cursor:pointer}
+button:hover:enabled,select:hover{border-color:var(--mint)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid white;outline-offset:3px}
+.primary{background:var(--mint);color:#11261f;border-color:transparent}
+.primary:hover:enabled{background:#98f4d8}
+nav{background:#181d23;border:1px solid var(--line);border-radius:12px;padding:5px;gap:5px;display:grid;grid-template-columns:repeat(4,1fr)}
+nav button{background:transparent;color:var(--sub);border-color:transparent;padding:12px}
+nav button[aria-pressed=true]{color:#a3f4d9;background:#214139;border-color:#397769}
+nav b{font-weight:650;margin-right:9px;color:var(--mint);font-size:12px}
+main{margin-top:16px}
+.summary{padding:20px 22px;background:#172c2a;border-radius:12px;border:1px solid #30544d;gap:22px;margin-bottom:14px}
+.summary.warn{background:#30281f;border-color:#735837}
+.summary.warn .label{color:var(--gold)}
+.summary p{color:#d4dee8;font-size:14px;max-width:74ch;margin-top:5px}
+.label{font-size:11px;letter-spacing:1.3px;text-transform:uppercase;font-weight:680;color:var(--mint);display:block;margin-bottom:5px}
+.signal{font-size:13px;color:var(--sub);white-space:nowrap}
+.signal:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mint);margin-right:8px}
+.warn .signal:before{background:var(--gold)}
+.grid{display:grid;grid-template-columns:1.85fr 1fr;gap:14px;align-items:start}
+section,aside{border:1px solid var(--line);border-radius:13px;background:var(--panel);overflow:hidden}
+.heading{padding:16px 19px;background:#151a20;border-bottom:1px solid var(--line)}
+.heading h2{font-size:16px}
+.slot{min-height:73px;padding:13px 19px}
+.slot+.slot{border-top:1px solid var(--line)}
+.slot small,.action small{display:block;margin-top:3px}
+.slot b{display:block;font-size:14px}
+.slot .value{font-size:15px;color:var(--blue);text-align:right;white-space:nowrap}
+.slot .value.changed{color:var(--gold)}
+.slot .value.ready{color:var(--mint)}
+.stamp{padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap;color:var(--blue);background:#202f41}
+.dot{width:9px;height:9px;flex:none;border-radius:50%;background:var(--c)}
+.action{padding:14px 19px;border-top:1px solid var(--line);background:#161a20;flex-wrap:wrap}
+.action button{white-space:nowrap}
+.action .row,.tools,.actions{flex-wrap:wrap}
+.actions{display:flex;gap:8px;align-items:center}
+aside{padding:18px 20px}
+aside h2{font-size:16px}
+aside p{margin-top:7px}
+aside hr{height:1px;border:0;background:var(--line);margin:16px 0}
+aside button,aside select{width:100%;margin-top:12px}
+aside label{display:block;font-size:13px;color:var(--sub);margin-top:15px}
+aside select{margin-top:6px}
+select{min-width:0;max-width:100%;padding:9px}
+label.row{display:flex;margin:0;align-items:center;gap:8px;color:var(--sub);font-size:13px;cursor:pointer}
+input[type=checkbox]{accent-color:var(--mint);margin:0;width:17px;height:17px}
+.gainControls{display:flex;align-items:center;gap:12px;padding:0 19px 12px}
+.gainControls input{min-width:0;flex:1;accent-color:var(--lilac);cursor:pointer}
+.gainControls button{padding:0;width:35px;height:32px;font-size:17px}
+.pitch{border-top:1px solid var(--line)}
+.pitch select{min-width:78px;text-align:center;color:var(--gold)}
+.recall .row{margin:10px 0;padding:11px;border-radius:8px;background:#222932;color:var(--ink);gap:10px}
+.recall .row input{flex:none}
+.recall .row:has(:checked){background:#1c3732;color:#a9fae1}
+.recall button{margin-top:0;white-space:normal}
+.recall hr{margin:14px 0}
+.recall h2{margin-bottom:14px}
+.slot:has(+.gainControls){padding-bottom:5px;min-height:0}
+footer{gap:12px;margin-top:16px;font-size:12px}
+footer a{white-space:nowrap}
+footer .row{flex-wrap:wrap}
+[hidden]{display:none!important}
+@media(max-height:760px) and (min-width:851px){header{height:54px}.top{margin:13px 0}h1{font-size:28px}nav button{padding:9px}main{margin-top:12px}.summary{padding:14px 19px}.heading{padding:12px 19px}.slot{padding:10px 19px;min-height:65px}.action{padding:12px 19px}aside{padding:14px 16px}}
+@media(max-height:870px) and (min-width:921px){
+ body:has(.recall){padding-bottom:10px}
+ body:has(.recall) header{height:50px}
+ body:has(.recall) .top{margin:11px 0}
+ body:has(.recall) h1{font-size:27px}
+ body:has(.recall) nav button{padding:8px}
+ main:has(.recall){margin-top:11px}
+ main:has(.recall) .summary{padding:12px 18px;margin-bottom:11px}
+ main:has(.recall) .heading,main:has(.recall) .action{padding:10px 19px}
+ main:has(.recall) .slot{padding:9px 19px;min-height:0}
+ main:has(.recall) aside{padding:14px 17px}
+ .recall h2{margin-bottom:9px}.recall .row{padding:9px;margin:8px 0}
+ .gainControls{padding-bottom:8px}
+ body:has(.recall) footer{margin-top:9px}
+}
+@media(max-width:920px){body{padding:0 16px 18px}.grid{grid-template-columns:1.45fr 1fr}.summary{flex-wrap:wrap;gap:8px}.slot,.heading,.action{padding:13px}aside{padding:14px}nav button{padding:9px 7px}}
+@media(max-width:760px){.grid{grid-template-columns:1fr}nav{grid-template-columns:repeat(2,1fr)}nav button{font-size:13px}header{height:53px}header img{width:84px}header{font-size:12px}.top{margin:13px 0}.top .sub{font-size:12px}.summary{padding:15px}.summary p{font-size:13px}.summary h2{font-size:17px}.heading h2{font-size:15px}footer{flex-wrap:wrap}.status{gap:8px}main{margin-top:12px}button,select{padding:9px 11px;font-size:13px}.slot small{font-size:12px}.slot b,.slot .value{font-size:13px}.signal{font-size:12px}}
+@media(max-width:430px){body{padding:0 10px 14px}h1{font-size:24px}.top .sub{max-width:24ch}nav b{margin-right:5px}.row{gap:7px}.slot{gap:8px}.action,.heading{gap:8px;flex-wrap:wrap}.action .actions{width:100%}.action .actions button{flex:1}nav button{font-size:12px;padding:10px 0}.slot .value{white-space:normal;min-width:74px}.summary{padding:12px}.slot,.action,.heading{padding:12px}.stamp{font-size:11px}}
+</style>
+</head>
+<body>
+<header><img src="logo/rindra.svg" alt="Rindra"><span>Project study · 13</span></header>
+<div class="top">
+ <div><h1>Sunday Session</h1><p class="sub">3 songs · 8 scenes · 5 instruments</p></div>
+ <button id="reset">Reset example</button>
+</div>
+<nav aria-label="Project scenarios">
+ <button data-page="edit"><b>01</b>Session edits</button>
+ <button data-page="crash"><b>02</b>Crash recovery</button>
+ <button data-page="history"><b>03</b>Backups</button>
+ <button data-page="transfer"><b>04</b>Windows transfer</button>
+</nav>
+<main>
+ <div class="summary" id="message" role="status" aria-live="polite" aria-atomic="true">
+  <div><span class="label" id="badge"></span><h2 id="title"></h2><p id="details"></p></div>
+  <span class="signal" id="indicator"></span>
+ </div>
+ <div class="grid">
+  <section id="panel" aria-label="Example project"></section>
+  <aside id="options" aria-label="Options"></aside>
+ </div>
+</main>
+<footer>
+ <span>Four independent examples · Simulated data only · No files created or changed</span>
+ <div class="row"><a href="rindra.html">Rack</a><a href="project-storage.md">Storage design ↗</a></div>
+</footer>
+<script>
+const $=id=>document.getElementById(id);
+const row=(name,sub,val,style='',color='var(--mint)')=>
+ '<div class="slot"><div class="row"><i class="dot" style="--c:'+color+'"></i><div><b>'+name+'</b><small>'+sub+'</small></div></div><b class="value '+style+'">'+val+'</b></div>';
+const heading=(title,tag)=>'<div class="heading"><h2>'+title+'</h2><span class="stamp">'+tag+'</span></div>';
+const btn=(id,label,primary=false,disabled=false)=>'<button id="'+id+'" class="'+(primary?'primary':'')+'" '+(disabled?'disabled':'')+'>'+label+'</button>';
+const action=html=>'<div class="action">'+html+'</div>';
+const buttons=html=>'<div class="actions">'+html+'</div>';
+const text=(h,p)=>'<h2>'+h+'</h2><p>'+p+'</p>';
+const check=(id,label,state)=>'<label class="row"><input id="'+id+'" type="checkbox" '+(state?'checked':'')+'>'+label+'</label>';
+function message(badge,title,details,indicator,warn=false){
+ $('message').classList.toggle('warn',warn);
+ for(const [id,value] of Object.entries({badge,title,details,indicator}))$(id).textContent=value;
+}
+function views(left,right){
+ $('panel').innerHTML=left;
+ $('options').innerHTML=right;
+}
+let page='edit',state;
+function openExample(next){
+ page=next;state={};
+ document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.page===page));
+ ({edit:editView,crash:crashView,history:historyView,transfer:transferView})[page]();
+}
+function render(view){
+ const focus=document.activeElement?.id;
+ view();
+ if(focus&&$(focus)&&!$(focus).disabled)$(focus).focus({preventScroll:true});
+}
+function crashView(){
+ const {safe=false,opened='',copy=false}=state;
+ const draft=opened==='draft';
+ if(!opened)message('Interrupted session · Debian','A newer working copy is available.',
+  'The last complete draft includes a fader change. Kontakt did not finish saving its latest edit. You can recover the draft with the previous strings patch.','Outputs muted',true);
+ else if(!copy)message('Recovery workspace',draft?'Draft opened beside revision 7.':'Saved revision 7 opened.',
+  'No notes or pedal presses were replayed. '+(safe?'Studio Strings is kept offline for this session. Its saved patch remains available.':'Check each restored sound and confirm the output profile before playing.'),'Outputs muted');
+ else message('New project copy','Sunday Session – Recovered.rindra',
+  'The example copy contains the selected revision and the last complete strings patch. The original project and recovery draft are unchanged.','Original preserved');
+ const pick=(a,b)=>opened?(draft?b:a):a+' → '+b;
+ views(heading('Piano &amp; Strings',opened?(draft?'Recovered draft':'Last save'):'Saved → Draft')+
+  row('Piano level','Scene · Main mix',pick('−3 dB','−3 dB'))+
+  row('Strings level','Scene · Main mix',pick('−9 dB','−4 dB'),draft||!opened?'changed':'','var(--lilac)')+
+  row('Headphone send','Monitor mix · across scenes',pick('−11 dB','−13 dB'),'','var(--blue)')+
+  row('Kontakt · Studio Strings','Last complete state from 19:40',safe&&opened?'Offline':'Earlier patch','changed','var(--gold)')+
+  action(!opened?buttons(btn('openSaved','Open saved')+btn('recover','Recover draft',true)):buttons(btn('other','Compare again')+btn('saveCopy','Save as copy',true,copy))),
+  text('Last save · 19:40','Revision 7 in Sunday Session.rindra.')+'<hr>'+
+  text('Local draft · 19:47','Saved automatically on this computer. Changes since the last completed draft may be missing.')+'<hr>'+
+  (!opened?check('safe','Start with Studio Strings offline',safe):text('Recovery mode',safe?'Suspected instrument skipped. No saved data removed.':'Inspect the restored settings before auditioning.')));
+ if(!opened){
+  $('safe').onchange=e=>state.safe=e.target.checked;
+  $('openSaved').onclick=()=>{state.opened='saved';render(crashView)};
+  $('recover').onclick=()=>{state.opened='draft';render(crashView)};
+ }else{
+  $('other').onclick=()=>{state.opened='';state.copy=false;render(crashView)};
+  $('saveCopy').onclick=()=>{state.copy=true;render(crashView)};
+ }
+}
+function historyView(){
+ state.pinned??=new Set();
+ const versions=[
+  ['Revision 6 · Soundcheck','Yesterday, 18:20','−12 dB','Bright','−15 dB',true],
+  ['Revision 5 · Rehearsal','Yesterday, 17:45','−14 dB','Warm','−13 dB',true],
+  ['Revision 4 · Older backup','Monday, 16:10','','','',false]
+ ];
+ const idx=state.idx??0, [name,time,gain,preset,monitor,valid]=versions[idx];
+ if(!valid)message('Integrity check failed','This backup cannot be opened.',
+  'The example snapshot is incomplete. Choose another verified backup. The current project has not been changed.','Revision 7 intact',true);
+ else if(state.opened)message('Independent copy',name.split(' · ')[0]+' opened as a copy.',
+  'Review the earlier setlist, presets and mixes together. This copy needs its own save destination. The original remains at revision 7.','Outputs muted');
+ else message('Automatic history','Preview an earlier show.',
+  'A backup includes every saved scene, instrument state and mix. Open it separately to try an older sound without replacing your current project.','Revision 7 intact');
+ views(heading('Sunday Session','Revision 7')+
+  row('Current project','Today, 19:40','Saved','ready')+
+  row('Backup selected',name,time,valid?'':'changed','var(--blue)')+
+  (valid?row('Studio Strings · Main','Piano &amp; Strings · Current → Backup','−9 dB → '+gain,'changed','var(--lilac)')+
+   row('Concert Grand preset','Shared with Piano &amp; Bass','Studio → '+preset,'changed')+
+   row('Headphone send','Monitor mix · across scenes','−11 dB → '+monitor,'changed','var(--blue)'):
+   row('Backup check','State data missing','Blocked','changed','var(--gold)'))+
+  action(buttons(btn('openCopy',state.opened?'Copy opened':'Open as copy',true,!valid||state.opened))),
+  '<h2>Backup history</h2><label for="revision">Choose a saved revision</label><select id="revision">'+
+   versions.map(([v],i)=>'<option '+(i===idx?'selected':'')+' value="'+i+'">'+v+'</option>').join('')+'</select><hr>'+
+   text('Keep a known good show','Pin the revision you rehearsed so that automatic cleanup skips it.')+
+   btn('pin',state.pinned.has(idx)?'Unpin this backup':'Pin this backup',false,!valid));
+ $('revision').onchange=e=>{state.idx=+e.target.value;state.opened=false;render(historyView)};
+ $('openCopy').onclick=()=>{state.opened=true;render(historyView)};
+ $('pin').onclick=()=>{if(state.pinned.has(idx))state.pinned.delete(idx);else state.pinned.add(idx);render(historyView)};
+}
+function transferView(){
+ const {mapped=false,ready=false,active=0,saved=false}=state;
+ const canJoin=ready&&active===2;
+ let result='Windows 11 · Local copy';
+ if(saved)result+=' · Revision 8';
+ if(!mapped)message(result,'Confirm the keyboard and audio outputs.',
+  'The transferred project knows its songs and mixes. This Windows PC needs a local hardware profile. No output has been assigned yet.','Outputs muted',true);
+ else if(canJoin)message(result,'Strings passed the example check.',
+  'The two playing layers stay unchanged. Apply the recovered strings explicitly so they join on new notes only.','2 of 3 active',true);
+ else if(active)message(result,active===3?'All three layers are active.':'Piano and pad can play.',
+  saved?'Saved all three layer definitions in the Windows copy, including the strings patch. The Debian original stays at revision 7.':
+  active===2?'Flexible mode skipped only the missing strings. Saving this copy preserves the saved patch and all its routes.':'New notes now reach the restored strings. No held notes were replayed.',active+' of 3 active',active!==3);
+ else message(result,ready?'All three layers are ready.':'The strings library is missing.',
+  'The Windows plugins are installed in this example. The pad works in Kontakt independently of the strings library. Choose which ready layers to start.',(ready?3:2)+' of 3 ready',!ready);
+ const layer=(name,desc,ok,playing,color)=>row(name,desc,playing?'Active':ok?'Ready':'Missing samples',ok?'ready':'changed',color);
+ views(heading('Piano &amp; Strings','Flexible mode')+
+  layer('Concert Grand','Pianoteq · native Windows VST3',true,active>0,'var(--mint)')+
+  layer('Studio Strings','Kontakt · saved patch retained',ready,active===3,'var(--lilac)')+
+  layer('Warm Pad','Kontakt · separate instance',true,active>0,'var(--blue)')+
+  row('Local outputs',mapped?'Main 1–2 · Monitor 3–4':'Saved mix names only',mapped?'Confirmed':'Unassigned',mapped?'ready':'changed','var(--gold)')+
+  action(buttons(btn('launch',canJoin?'Apply ready layers':active?'Playing':'Start '+(ready?3:2)+' layers',true,!mapped||!!active&&!canJoin)+
+    btn('saveLocal',saved?'All 3 saved':'Save Windows copy',false,!active||saved))),
+  text('Windows hardware profile','Example mapping for Stage 88, Upper 61 and a four-output interface. Console return stays on Monitor only.')+
+  btn('mapping',mapped?'Profile confirmed':'Confirm profile',false,mapped)+'<hr>'+
+  text('Studio Strings','Locate the library inside Kontakt and audition the restored patch before approving it.')+
+  btn('locate',ready?'Check passed':'Simulate successful check',false,ready||!mapped));
+ $('mapping').onclick=()=>{state.mapped=true;render(transferView)};
+ $('launch').onclick=()=>{state.active=ready?3:2;render(transferView)};
+ $('locate').onclick=()=>{state.ready=true;render(transferView)};
+ $('saveLocal').onclick=()=>{state.saved=true;render(transferView)};
+}
+const recallExamples=[
+ {name:'Piano &amp; Strings',instrument:'Studio Strings',gain:-9},
+ {name:'Piano &amp; Bass',instrument:'Electric Bass',gain:-8}
+];
+const pitchLabel=n=>n>0?'+'+n:String(n);
+const dbLabel=n=>n===-60?'−∞ dB':String(pitchLabel(n)).replace('-','−')+' dB';
+function pitchMenu(id,value,setting=false){
+ const pitches=Array.from({length:25},(_,i)=>i-12);
+ return '<select id="'+id+'" aria-label="'+(setting?'Starting transpose':'Live transpose')+'">'+
+  pitches.map(n=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+
+   (setting&&n===0?'Global (0)':pitchLabel(n))+'</option>').join('')+'</select>';
+}
+function editView(){
+ if(!state.saved){
+  const saved=recallExamples.map(s=>({gain:s.gain,keepFaders:true,keepTranspose:false,start:0}));
+  const work=structuredClone(saved);
+  work[0].gain=-4;
+  Object.assign(state,{saved,work,index:0,live:[2,0],revision:7,
+   shared:['Warm',-13],savedShared:['Studio',-11],fail:false,result:''});
+ }
+ const {saved,work,index,live,revision,shared,savedShared,result}=state;
+ const scene=recallExamples[index],next=1-index,settings=work[index],base=saved[index];
+ const fields=['gain','keepFaders','keepTranspose','start'];
+ const changed=i=>fields.some(key=>work[i][key]!==saved[i][key]);
+ const dirty=work.some((_,i)=>changed(i))||shared.some((v,i)=>savedShared[i]!==v);
+ const temporary=live[index]!==settings.start;
+ const badge='Sunday Session.rindra · Revision '+revision;
+ const status=dirty?'Unsaved edits':temporary?'Live change only':'Up to date';
+ const recall='On return, '+(settings.keepFaders?'keep the last fader levels':'restore the saved fader levels')+
+  ' and '+(settings.keepTranspose?'remember the live transpose for this show.':'use the starting transpose ('+pitchLabel(settings.start)+').');
+ if(result==='failed')message(badge,'Storage full. The previous save is intact.',
+   'The edits are still in memory. The recovery draft may also be out of space. Free space or choose a different destination before retrying.','Save failed',true);
+ else if(result==='reverted')message(badge,'Scene settings and level restored.',
+   'The shared piano preset and headphone send were left alone. The live transpose was cleared for this scene.',status,dirty);
+ else if(result==='visit')message(badge,'Scene recalled.',
+   scene.instrument+' is at '+dbLabel(settings.gain)+'. Transpose is '+pitchLabel(live[index])+' semitones. '+recall,status);
+ else if(result==='save')message(badge,'Performance saved.',
+   'Revision '+(revision-1)+' is in backup history. Only the transpose configured in Scene settings was saved. Reopen to try a new show.',status);
+ else if(result==='reopen')message(badge,'A new show started.','Both scenes use their saved faders and starting transpose. Live shifts from the last show have cleared.',status);
+ else message(badge,'What happens when you come back?',recall,status);
+ const setting=(i,name,scope,color)=>row(name,scope+' · Saved '+(i?dbLabel(savedShared[i]):savedShared[i]),
+   i?dbLabel(shared[i]):shared[i],shared[i]!==savedShared[i]?'changed':'ready',color);
+ views(heading(scene.name,'Debian · Working copy')+
+   row(scene.instrument+' · Main','This scene · Saved '+dbLabel(base.gain),dbLabel(settings.gain),base.gain!==settings.gain?'changed':'ready','var(--lilac)')+
+   '<div class="gainControls">'+btn('lower','−',false,settings.gain<=-60)+
+   '<input type="range" id="gain" aria-label="Main fader" min="-60" max="6" value="'+settings.gain+'" aria-valuetext="'+dbLabel(settings.gain)+'">'+
+   btn('raise','+',false,settings.gain>=6)+'</div>'+
+   '<div class="slot pitch"><div><b>Live transpose</b><small>Temporary · Starting value '+pitchLabel(settings.start)+'</small></div>'+
+   pitchMenu('livePitch',live[index])+'</div>'+
+   setting(0,'Concert Grand preset','Shared across scenes','var(--mint)')+
+   setting(1,'Strings · Headphones',index?'Inactive here':'All scenes','var(--blue)')+
+   action(buttons(btn('revert','Revert Scene',false,!changed(index)&&!temporary)+
+     btn('save','Save project',true,!dirty)+btn('reopen','Reopen saved',false,dirty)))+
+   action(check('fail','Simulate a full disk on Save',state.fail)),
+   '<div class="recall"><span class="label">Scene settings</span><h2>'+scene.name+'</h2>'+
+   '<p>Remember on return during this show</p>'+
+   check('keepFaders','Main faders',settings.keepFaders)+
+   check('keepTranspose','Live transpose',settings.keepTranspose)+
+   '<label for="startPitch">Starting transpose · semitones</label>'+pitchMenu('startPitch',settings.start,true)+
+   '<p>Only this setting changes the pitch saved with the project. Live shifts end with the show.</p><hr>'+
+   btn('visit','Go to '+recallExamples[next].name,true)+'</div>');
+ $('lower').setAttribute('aria-label','Lower fader 1 dB');
+ $('raise').setAttribute('aria-label','Raise fader 1 dB');
+ function edit(k,v){
+  settings[k]=v;state.result='';render(editView);
+ }
+ $('raise').onclick=()=>edit('gain',settings.gain+1);
+ $('lower').onclick=()=>edit('gain',settings.gain-1);
+ $('gain').oninput=e=>{
+  const level=+e.target.value;
+  e.target.setAttribute('aria-valuetext',dbLabel(level));
+  const value=$('panel').querySelector('.value');
+  value.textContent=dbLabel(level);
+  value.className='value '+(level===base.gain?'ready':'changed');
+ };
+ $('gain').onchange=e=>edit('gain',+e.target.value);
+ $('livePitch').onchange=e=>{live[index]=+e.target.value;state.result='';render(editView)};
+ $('keepFaders').onchange=e=>edit('keepFaders',e.target.checked);
+ $('keepTranspose').onchange=e=>edit('keepTranspose',e.target.checked);
+ $('startPitch').onchange=e=>{live[index]=+e.target.value;edit('start',+e.target.value)};
+ $('visit').onclick=()=>{
+  if(!settings.keepFaders)settings.gain=base.gain;
+  if(!settings.keepTranspose)live[index]=settings.start;
+  state.index=next;state.result='visit';render(editView);
+ };
+ $('fail').onchange=e=>{state.fail=e.target.checked};
+ $('revert').onclick=()=>{
+  work[index]={...base};live[index]=base.start;
+  state.result='reverted';render(editView);
+ };
+ $('save').onclick=()=>{
+  if(state.fail)state.result='failed';
+  else{
+   state.saved=structuredClone(work);state.savedShared=shared.slice();
+   state.revision++;state.result='save';
+  }
+  render(editView);
+ };
+ $('reopen').onclick=()=>{
+  state.work=structuredClone(saved);state.shared=savedShared.slice();
+  state.live=saved.map(s=>s.start);
+  state.result='reopen';render(editView);
+ };
+}
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>openExample(b.dataset.page));
+$('reset').onclick=()=>openExample(page);
+const start=location.hash.slice(1);
+openExample(['edit','crash','history','transfer'].includes(start)?start:'edit');
+</script>
+</body>
+</html>

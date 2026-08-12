@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rindra · First sound</title>
+<link rel="stylesheet" href="first-sound.css">
+</head>
+<body>
+<header>
+ <div class="row"><img src="logo/rindra.svg" alt="Rindra"><span class="tag">Silent preview</span></div>
+ <div class="row tools"><button id="reset">Start over</button><button id="advanced">Advanced</button></div>
+</header>
+<div class="intro between">
+ <div><h1>First sound</h1><p>Set up a keyboard and a sound, then save your first rack.</p></div>
+ <label>Example system <select id="os"><option>Debian</option><option>Windows 11</option></select></label>
+</div>
+<nav aria-label="Setup steps">
+ <button data-page="0"><b>01</b>Output</button>
+ <button data-page="1"><b>02</b>Keyboard</button>
+ <button data-page="2"><b>03</b>Instrument</button>
+ <button data-page="3"><b>04</b>Play &amp; save</button>
+</nav>
+<main>
+ <section id="work">
+  <div class="body">
+   <div id="output">
+    <h2>Where should Main play?</h2>
+    <p>Start with your laptop or choose an interface. The test runs only when you ask.</p>
+    <div class="devices" id="destinations"></div>
+    <div class="test">
+     <div class="between"><div><h3>Quiet test tone</h3><p id="toneMsg">The meter shows a simulated signal.</p></div>
+      <button id="tone">Test output</button></div>
+     <div class="stereo" aria-hidden="true"><span>L</span><div><i></i></div><span>R</span><div><i></i></div></div>
+    </div>
+    <p class="line" id="driver"></p>
+   </div>
+   <div id="keyboard" hidden>
+    <h2>Which keyboard will you play?</h2>
+    <p>Select a MIDI input for this rack. Try a key and the sustain pedal below.</p>
+    <div class="devices" id="keyboards"></div>
+   </div>
+   <div id="instrument" hidden>
+    <div class="between"><h2>Choose a sound</h2><button id="scan">Rescan</button></div>
+    <p id="found"></p>
+    <div id="catalog"></div>
+    <div class="between test" id="readiness">
+     <div><h3 id="pluginTitle"></h3><p id="pluginMsg"></p></div>
+     <button id="resolve"></button>
+    </div>
+   </div>
+   <div id="play" hidden>
+    <div class="between"><h2 id="sound"></h2><button id="change">Change sound</button></div>
+    <div class="between playset">
+     <label>Preset <select id="preset"></select></label>
+     <button id="second" aria-pressed="false">+ Warm Pad</button>
+    </div>
+    <label class="slider">Instrument <input id="gain" type="range" min="-36" max="0" value="-9"><output for="gain"></output></label>
+    <label class="slider" id="padRow" hidden>Warm Pad <input id="padGain" type="range" min="-36" max="0" value="-18"><output for="padGain"></output></label>
+   </div>
+   <div id="piano" hidden>
+    <div class="between pianoHead">
+     <label class="row">Velocity <input type="range" min="1" max="127" value="92" id="velocity"><output for="velocity"></output></label>
+     <button id="pedal" aria-label="Sustain pedal" aria-pressed="false">Press pedal</button>
+    </div>
+    <div id="keys" role="group" aria-label="Simulated keyboard"></div>
+    <div class="between playing">
+     <div class="row"><button id="chord">Hold chord</button><button id="panic">Panic</button></div>
+     <span id="notes"></span>
+    </div>
+   </div>
+  </div>
+  <div class="between actions" id="steps">
+   <button id="back">Back</button>
+   <button id="next" class="primary">Next</button>
+  </div>
+  <div class="actions" id="saveRow" hidden>
+   <div class="row">
+    <input id="filename" aria-label="Rack name" maxlength="36" value="Sunday Piano">
+    <button id="save" class="primary">Save rack</button>
+    <button id="reopen" disabled>Reopen saved</button>
+   </div>
+   <p id="saveInfo" role="status"></p>
+  </div>
+ </section>
+ <aside>
+  <div class="between panelTitle"><h2>Signal check</h2><span class="tag" id="system"></span></div>
+  <div id="signals"></div>
+  <div id="diagnostic" role="status" aria-atomic="true"><h3 id="diagnosis"></h3><p id="hint"></p><button id="fix" hidden></button></div>
+  <div class="between summary"><span id="device"></span><button id="mute" aria-pressed="false">Mute Main</button></div>
+ </aside>
+</main>
+<footer>
+ <span>Simulated devices, sounds and saves · Reloading clears the example</span>
+ <div class="row"><a href="signal-path.html" target="_blank" rel="noopener">Follow one note ↗</a><a href="rindra.html" target="_blank" rel="noopener">Full rack ↗</a><a href="first-sound.md" target="_blank" rel="noopener">Design notes ↗</a></div>
+</footer>
+<dialog id="setup" aria-labelledby="advancedTitle">
+ <div class="between"><h2 id="advancedTitle">Advanced setup</h2><button id="done">Done</button></div>
+ <p id="profile"></p>
+ <div class="row params">
+  <label>Rate<select id="rate"><option>Automatic</option><option>44.1 kHz</option><option>48 kHz</option></select></label>
+  <label>Buffer<select id="frames"><option>Automatic</option><option>64</option><option>128</option><option>256</option></select></label>
+ </div>
+ <h3>Simulate device changes</h3>
+ <div class="between fault"><span>USB interface</span><button id="usb"></button></div>
+ <div class="between fault"><span id="inputName"></span><button id="unplug"></button></div>
+ <div class="between fault"><span>Instrument output</span><button id="pluginFault"></button></div>
+ <p>These controls affect this preview only. The connected studies below have separate sample data.</p>
+ <div class="row links"><a href="audio-routing.html#advanced" target="_blank" rel="noopener">Output routing ↗</a><a href="plugin-manager.html" target="_blank" rel="noopener">Plugin checks ↗</a></div>
+</dialog>
+<script src="first-sound.js"></script>
+</body>
+</html>

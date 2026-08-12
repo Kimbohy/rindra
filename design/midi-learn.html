@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rindra · MIDI Learn</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#343d47;--sub:#b4c1d2;--ink:#f2f5f9;--mint:#68e3be;--blue:#97c9ff;--gold:#ffce85;--lilac:#c5acff;font:15px/1.42 "Noto Sans",system-ui,sans-serif;background:#101317;color:var(--ink);font-variant-numeric:tabular-nums}
+body{margin:auto;max-width:1170px;padding:0 25px 18px}
+h1,h2,h3,p{margin:0}
+h1{font-size:30px;letter-spacing:-1.1px}h2{font-size:17px;letter-spacing:-.4px}h3{font-size:15px}
+small,.sub,header,footer,p{color:var(--sub);font-size:13px}
+a{color:var(--mint);text-decoration:none}a:hover{text-decoration:underline}
+header,footer,.row,.between,nav,.rail{display:flex;align-items:center;gap:10px}
+header,footer,.between{justify-content:space-between}
+header{height:57px;border-bottom:1px solid var(--line)}
+header img{width:95px}
+button,select,input{font:inherit;color:inherit;cursor:pointer;min-width:0}
+select,button,input[type=number]{font-size:13px;font-weight:580;border-radius:8px;padding:8px 12px;border:1px solid #3b4653;background:#232a32}
+select,input[type=number]{background:#12171d}
+button:hover:enabled,select:hover{border-color:var(--mint)}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid white;outline-offset:3px}
+button.primary{background:var(--mint);color:#0d281f;border-color:transparent}
+button.primary:hover:enabled{background:#8cf0d0}
+.top{margin:17px 0}
+nav{padding:4px;background:#171d24;border:1px solid var(--line);border-radius:11px;gap:4px}
+nav button{font-size:14px;min-width:98px;color:var(--sub);background:transparent;border-color:transparent}
+nav button[aria-pressed=true]{background:#214139;color:#a3f4d9;border-color:#397769}
+#status{padding:15px 19px;background:#172d2a;border:1px solid #31554d;border-radius:12px;margin-bottom:15px}
+#status h2{color:#9af1d4}
+#status p{margin-top:3px;color:#d3dedf}
+#status[data-state=wait]{background:#30281f;border-color:#705435}
+#status[data-state=wait] h2{color:var(--gold)}
+#status[data-state=learn]{background:#192c3e;border-color:#335574}
+#status[data-state=learn] h2{color:var(--blue)}
+#status button{flex:none}
+main{display:grid;grid-template-columns:1fr 1.07fr;gap:15px}
+section{background:#191e25;border-radius:14px;border:1px solid var(--line);overflow:hidden;min-width:0}
+.head{padding:15px 19px;background:#161b21;border-bottom:1px solid var(--line)}
+.head span,.tag{font-size:11px;color:var(--sub);font-weight:650;text-transform:uppercase;letter-spacing:1px}
+.source,.target,.choice,.private,.configure{padding:15px 19px}
+.source+.source,.target+.target,.choice,.private{border-top:1px solid var(--line)}
+.source h3,.target h3{font-size:14px}
+.source output{color:var(--blue);font-weight:640}
+.source .desc{margin-top:2px}
+.source button,.target button{padding:6px 10px;font-size:12px;color:var(--mint)}
+.source .row{min-height:28px}
+.rail{position:relative;margin:5px 0 0;gap:9px}
+.rail span{font-size:11px;color:var(--sub);white-space:nowrap}
+.track{position:relative;flex:1;min-width:0}
+input[type=range]{display:block;width:100%;height:29px;appearance:none;background:transparent;margin:0;accent-color:var(--rail)}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:4px;background:linear-gradient(to right,var(--rail) var(--value),#3a434e var(--value))}
+input[type=range]::-moz-range-track{height:6px;border-radius:4px;background:linear-gradient(to right,var(--rail) var(--value),#3a434e var(--value))}
+input[type=range]::-webkit-slider-thumb{appearance:none;height:18px;width:14px;border-radius:4px;background:#f3f5f8;border:1px solid #dfe4eb;margin-top:-6px;box-shadow:0 2px 4px #0006}
+input[type=range]::-moz-range-thumb{height:16px;width:12px;border-radius:4px;background:#f3f5f8;border:1px solid #dfe4eb}
+.markers{position:absolute;inset:0 7px;pointer-events:none}
+.markers i{position:absolute;height:19px;top:5px;width:2px;transform:translateX(-1px);background:var(--color);box-shadow:0 0 0 1px #12161e}
+.markers i:after{content:"";position:absolute;top:-5px;left:-3px;border:4px solid transparent;border-top-color:var(--color)}
+.source{--rail:var(--blue)}
+.source .desc{font-size:12px;color:var(--sub)}
+.choice p,.private p{margin-top:5px}
+.choice,.private{background:#161b21}
+.mix{display:flex;flex-direction:column}
+.target .row{gap:9px}
+.target h3{font-size:16px;color:var(--rail)}
+.target output{font-size:16px;font-weight:600;white-space:nowrap}
+.target .rail{margin:8px 0}
+.state{display:flex;align-items:center;gap:7px;min-height:29px;color:var(--sub);font-size:13px;flex-wrap:wrap}
+.state .ready{color:var(--mint)}
+.state .wait{color:var(--gold)}
+.state button{margin-left:auto;color:var(--gold);padding:4px 9px}
+.private{margin-top:auto}
+.private strong{font-size:13px}
+.private b{font-size:13px;font-weight:550;color:var(--blue)}
+.private .row{gap:22px;margin-top:10px;flex-wrap:wrap}
+.private .row span{font-size:13px;color:var(--sub)}
+#assignment .head{background:#1c2b3a}
+#assignment h2{color:var(--blue)}
+.configure label{font-size:13px;color:var(--sub);display:block}
+.configure label input,.configure label select{display:block;width:100%;margin-top:6px;color:var(--ink);height:37px}
+.settings{display:grid;grid-template-columns:1.25fr 1fr auto 1fr;gap:9px;align-items:end;margin-top:14px}
+.settings button{height:37px;font-size:17px;padding:4px 10px}
+.detect{padding:13px 15px;border:1px solid #38516c;background:#182636;border-radius:9px}
+.detect b{color:var(--blue);font-size:14px}
+.detect p,#review{margin-top:5px}
+#review{padding:8px 0;line-height:1.5}
+#applyRow,.tools{flex-wrap:wrap;gap:7px}
+#applyRow button{flex:1}
+.tools{padding:15px 0 0;margin-top:15px;border-top:1px solid var(--line)}
+.tools:not(:has(button:not([hidden]))){display:none}
+.tools button{padding:6px 9px;font-size:12px}
+#clear{color:var(--gold)}
+footer{margin-top:14px;flex-wrap:wrap}
+footer .row{gap:14px}
+[hidden]{display:none!important}
+@media(min-width:861px) and (max-height:800px){
+ header{height:49px}header img{width:87px}.top{margin:12px 0}h1{font-size:27px}
+ #status{padding:11px 17px;margin-bottom:11px}
+ .head,.source,.choice,.private{padding:11px 17px}
+ footer{margin-top:11px}
+}
+@media(max-width:1020px){
+ body{padding-inline:15px}
+ .source,.target,.choice,.private,.configure,.head{padding-inline:13px}
+ .target .row,.source .row{gap:6px}
+ .settings{grid-template-columns:1fr auto 1fr}
+ .settings label:first-child{grid-column:1/-1}
+}
+@media(max-width:860px){
+ body{max-width:650px}
+ main{grid-template-columns:1fr}
+ .top,#status{flex-wrap:wrap}
+ .top .row{width:100%}
+ nav,nav button{flex:1}nav button{min-width:0}
+ #status{padding:13px}
+ footer{font-size:12px}
+}
+@media(max-width:450px){
+ body{padding-inline:9px}header{height:46px;font-size:12px}header img{width:82px}
+ .top{margin:12px 0}h1{font-size:25px}.top .row{gap:5px}
+ .head,.source,.target,.choice,.private,.configure{padding:12px}
+ .head span{font-size:10px;letter-spacing:.5px}
+ nav button,button{padding:8px;font-size:12px}nav{gap:0}
+ .target h3{font-size:14px}.target output{font-size:13px}
+ .target .between,.private .row,.head,.choice .between{flex-wrap:wrap}
+ .target .between,.source .between{gap:6px}.source h3,.source .desc{font-size:12px}
+ .private .row{gap:6px}
+ .state button{margin:0}
+ .state{font-size:12px}
+}
+</style>
+</head>
+<body>
+<header><img src="logo/rindra.svg" alt="Rindra"><span>Controller study · 16</span></header>
+<div class="between top">
+ <div><h1>MIDI Learn</h1><p>Connect a physical control to one or more instrument faders.</p></div>
+ <div class="row">
+  <nav aria-label="Scene"><button id="verse">Verse</button><button id="chorus">Chorus</button></nav>
+  <button id="reset">Reset example</button>
+ </div>
+</div>
+<div class="between" id="status" role="status" aria-atomic="true">
+ <div><h2 id="message"></h2><p id="hint"></p></div><button id="action"></button>
+</div>
+<main>
+ <section id="hardware">
+  <div class="between head"><h2>Physical controls</h2><span>Simulated · Ch 1</span></div>
+  <div id="inputs"></div>
+  <div class="choice">
+   <div class="between"><label for="mode"><b>After a scene change</b></label>
+    <select id="mode"><option value="pickup">Pickup</option><option value="scale">Scale</option><option value="jump">Jump</option></select>
+   </div>
+   <p id="modeHelp"></p>
+  </div>
+ </section>
+ <section id="levels" class="mix">
+  <div class="between head"><h2>Main mix</h2><span id="scene"></span></div>
+  <div id="targets"></div>
+  <div class="private">
+   <strong>Headphones · Independent</strong>
+   <div class="row"><span>Concert Grand <b>−2 dB</b></span><span>Studio Strings <b>−11 dB</b></span></div>
+   <p>Only Main faders are assigned in this example.</p>
+  </div>
+ </section>
+ <section id="assignment" hidden>
+  <div class="between head"><h2 id="editing"></h2><button id="cancel">Cancel</button></div>
+  <div class="configure">
+   <div class="detect"><b id="captured"></b><p id="existing"></p></div>
+   <div class="settings">
+    <label>Apply to<select id="scope"><option value="project">Whole show</option><option value="scene">This scene</option></select></label>
+    <label>At 0 · dB<input type="number" id="from" min="-24" max="0" step="1"></label>
+    <button id="reverse" aria-label="Reverse direction" title="Reverse direction">⇄</button>
+    <label>At 127 · dB<input type="number" id="to" min="-24" max="0" step="1"></label>
+   </div>
+   <p id="review"></p>
+   <div class="row" id="applyRow"><button class="primary" id="assign">Assign</button><button id="replace">Replace</button></div>
+   <div class="row tools"><button id="clear">Remove mapping</button><button id="inherit">Use show mapping</button></div>
+  </div>
+ </section>
+</main>
+<footer><span>Silent preview · No MIDI devices or files are opened</span><div class="row"><a href="rindra.html">Rack</a><a href="midi-routing.html#controllers">Pedals</a><a href="midi-learn.md">Design notes ↗</a></div></footer>
+<script src="midi-learn.js"></script>
+</body>
+</html>
