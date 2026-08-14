@@ -1,0 +1,11 @@
+[package]
+name = "rindra-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Device-independent routing and mixing for Rindra"
+
+[[example]]
+name = "first_session"
+test = true
