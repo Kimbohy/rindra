@@ -2,11 +2,11 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Offline Rust engine.** The [core](crates/rindra-core/src/lib.rs) routes timed MIDI events and mixes supplied stereo samples in memory. The desktop executable is a scaffold. Hardware MIDI, device playback, plugin processes and the native interface are still ahead.
+**Status · Engine and output discovery.** The [core](crates/rindra-core/src/lib.rs) routes timed MIDI events and mixes supplied stereo samples in memory. The optional audio build can list native PipeWire outputs on Linux and WASAPI outputs on Windows. Hardware MIDI, instrument plugins and the graphical interface are still ahead.
 
 ## Run the first session
 
-From this directory with Rust 2024 support, run the example and tests. The workspace has no third-party dependencies.
+From this directory with Rust 2024 support, run the example and tests. The core has no third-party dependencies.
 
 ```sh
 cargo run --locked --example first_session
@@ -14,6 +14,16 @@ cargo test --locked --workspace
 ```
 
 The [example](crates/rindra-core/examples/first_session.rs) prints eight messages. Two simulated keyboards play C4. When the piano is transposed, its original release still goes to note 60. The next strike goes to 62. The bass keeps its own octave shift. This demonstration is silent.
+
+## Native audio preview
+
+Enable the optional `audio` feature to use CPAL. On Debian the build needs pkgconf, ALSA and PipeWire development files and libclang. See the [Debian package list and Windows build tools](design/build-and-release.md#native-setup-when-needed).
+
+```sh
+cargo run --locked --features audio -- outputs
+```
+
+This lists output names, default formats and exact IDs without playing sound. Linux excludes the PipeWire aliases that follow the system default.
 
 ## Explore the design
 
