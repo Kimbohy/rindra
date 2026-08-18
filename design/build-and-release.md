@@ -2,7 +2,7 @@
 
 [Technology decisions](implementation-baseline.md) · [First engine tests](engine-tests.md) · [Windows workflow](platforms.md) · [Run sheet](test-run.md)
 
-**Implementation update · 21 December 2026.** The workspace transition and [Debian offline tests](engine-tests.md) are complete. The environment observations below describe the earlier preflight. Windows execution, plugin testing, CI and release are pending.
+**Implementation update · 21 December 2026.** The workspace, [Debian offline tests](engine-tests.md) and [first PipeWire output checks](pipewire-baseline.md) are complete. The environment observations below describe the earlier preflight. Windows execution, plugin testing, CI and release are pending.
 
 ## What is available
 
@@ -17,10 +17,10 @@
 
 ## Workspace transition at implementation
 
-This directory is inside a larger Git repository. Keep changes scoped to Rindra. Avoid publishing the parent tree or placing CI configuration at its root as a side effect. Use a project-only repository or export for a future hosted build. Keep private racks, plugin data and local results under `.rindra-local/`, outside public fixtures.
+Rindra has its own local Git repository inside a larger working tree. Run Git commands from the Rindra root and follow the [commit workflow](../AGENTS.md). Keep private racks, plugin data and local results under `.rindra-local/`, outside public fixtures.
 
 1. Keep the existing root package `rindra`. Make the root manifest a workspace with [resolver 3](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-resolver.html) and shared edition and license fields. Add `crates/rindra-core` first. Create `crates/rindra-protocol` and `crates/rindra-worker` only when their tests begin. Use one workspace [lockfile](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html).
-2. The unused [VST 2.4 scaffold dependency](https://docs.rs/crate/vst/0.4.0) was removed during the first Rust change. The lockfile now contains just the two workspace packages. Keep the core free of third-party dependencies. No native library is needed for its tests.
+2. The unused [VST 2.4 scaffold dependency](https://docs.rs/crate/vst/0.4.0) was removed during the first Rust change. The lockfile includes CPAL for the optional audio feature. Keep the core free of third-party dependencies. No native library is needed for its tests.
 3. Keep the root executable separate from the worker. Version their protocol together. Keep both packages private to the workspace with `publish = false` until there is an intentional registry release. Apply the [workspace ownership rules](rust-architecture.md#start-with-a-small-workspace).
 
 ## Native setup when needed
@@ -39,16 +39,16 @@ Check the actual build in a clean Debian environment. Verify the main window on 
 
 ## Checks for each revision
 
-After the workspace and lockfile exist, run these checks on Linux and Windows from the project root. Expand the workspace only when its native dependencies are available on the corresponding builder.
+Run these checks from the project root on Linux and Windows with the native prerequisites installed.
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo build --workspace --release --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
+cargo build --workspace --release --all-features --locked
 ```
 
-For the first change, run `cargo test --locked -p rindra-core` first. Later add an offline render comparison, deliberate worker stall and exit, corrupted project recovery and missing-device checks. Keep commercial plugins and activation data out of CI. A future [CI workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) should report Linux and Windows independently. Run physical checks manually, even when automated checks pass.
+Use `cargo test --locked -p rindra-core` for the dependency-free engine alone. On Debian, run [the private PipeWire test](pipewire-baseline.md#isolated-routing-and-device-loss) after the audio build. Later add an offline render comparison, deliberate worker stall and exit, and corrupted project recovery. Keep commercial plugins and activation data out of CI. A future [CI workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) should report Linux and Windows independently. Run physical checks manually, even when automated checks pass.
 
 | Evidence | Pass condition | Today |
 |---|---|---|

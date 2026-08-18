@@ -35,7 +35,7 @@ Copy a complete output ID from the list in place of `OUTPUT_ID`. The first comma
 
 The check uses the endpoint's default sample rate and requires two channels. Omit `--frames` for the backend default. Compare requested frames with the observed callback sizes. Render time covers the signal generator only. The check stops on device loss and never tries a different output.
 
-Run `cargo test --workspace --locked --all-features` for offline and audio tests. The automated tests do not open a device.
+Run `cargo test --workspace --locked --all-features` for unit and engine tests without opening a device. On Debian, run `./scripts/check-pipewire.sh` after the release audio build to verify stereo playback and output loss on a private virtual sink. See the [test dependencies and measured Debian results](design/pipewire-baseline.md).
 
 ## Explore the design
 

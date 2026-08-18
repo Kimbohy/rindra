@@ -1,6 +1,6 @@
 # Rindra · Audio test record
 
-[First playable session](first-playable.md#first-session-to-repeat-on-both-computers) · [Experiment definitions](technology-review.md#first-experiment-when-implementation-starts) · [Rehearsal sequence](performance.md#rehearsal-sequence) · [Windows testing](platforms.md#optional-local-network-testing)
+[Debian output measurements](pipewire-baseline.md) · [First playable session](first-playable.md#first-session-to-repeat-on-both-computers) · [Experiment definitions](technology-review.md#first-experiment-when-implementation-starts) · [Rehearsal sequence](performance.md#rehearsal-sequence) · [Windows testing](platforms.md#optional-local-network-testing)
 
 Copy one sheet per test configuration. Record unknown measurements as **unmeasured**. Reserve zero for an observed count. Keep test projects and results free of credentials, activation files and commercial sample data.
 
