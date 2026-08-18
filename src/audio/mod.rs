@@ -1,4 +1,7 @@
 //! Native output discovery. The host is selected explicitly on each platform.
+mod check;
+pub use check::check;
+
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{DeviceId, HostId};
 

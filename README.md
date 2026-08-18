@@ -2,7 +2,7 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Engine and output discovery.** The [core](crates/rindra-core/src/lib.rs) routes timed MIDI events and mixes supplied stereo samples in memory. The optional audio build can list native PipeWire outputs on Linux and WASAPI outputs on Windows. Hardware MIDI, instrument plugins and the graphical interface are still ahead.
+**Status · Engine and native output check.** The [core](crates/rindra-core/src/lib.rs) routes timed MIDI events and mixes supplied stereo samples in memory. The optional audio build opens a selected stereo pair. PipeWire has run on Debian. The Windows WASAPI path has been compile-checked. Hardware MIDI, instrument plugins and the graphical interface are still ahead.
 
 ## Run the first session
 
@@ -20,10 +20,22 @@ The [example](crates/rindra-core/examples/first_session.rs) prints eight message
 Enable the optional `audio` feature to use CPAL. On Debian the build needs pkgconf, ALSA and PipeWire development files and libclang. See the [Debian package list and Windows build tools](design/build-and-release.md#native-setup-when-needed).
 
 ```sh
-cargo run --locked --features audio -- outputs
+cargo build --locked --release --features audio
+./target/release/rindra outputs
 ```
 
-This lists output names, default formats and exact IDs without playing sound. Linux excludes the PipeWire aliases that follow the system default.
+This lists output names, default formats and exact IDs without playing sound. Linux excludes the PipeWire aliases that follow the system default. On Windows use `target\release\rindra.exe`.
+
+Copy a complete output ID from the list in place of `OUTPUT_ID`. The first command sends two seconds of silence. The second requests a 128-frame buffer and plays a quiet tone left then right. Start with your listening level low.
+
+```sh
+./target/release/rindra check 'OUTPUT_ID'
+./target/release/rindra check 'OUTPUT_ID' --frames 128 --tone
+```
+
+The check uses the endpoint's default sample rate and requires two channels. Omit `--frames` for the backend default. Compare requested frames with the observed callback sizes. Render time covers the signal generator only. The check stops on device loss and never tries a different output.
+
+Run `cargo test --workspace --locked --all-features` for offline and audio tests. The automated tests do not open a device.
 
 ## Explore the design
 
