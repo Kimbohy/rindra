@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Run from the workspace root after building with --release --features audio.
+# Use a private daemon with policy only. No ALSA or Bluetooth device monitors.
+set -euo pipefail
+
+for tool in pipewire wireplumber pw-cli pw-record pw-dump pw-link python3 dbus-run-session timeout; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+done
+if [[ ${1:-} != --isolated ]]; then
+    exec dbus-run-session -- bash "$0" --isolated
+fi
+binary=./target/release/rindra
+test -x "$binary" || { echo "Build the release audio binary first." >&2; exit 1; }
+tmp=$(mktemp -d)
+children=()
+cleanup() {
+    for pid in "${children[@]}"; do kill "$pid" 2>/dev/null || true; done
+    wait || true
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+unset PIPEWIRE_REMOTE PIPEWIRE_CORE PIPEWIRE_CONFIG_DIR PIPEWIRE_CONFIG_NAME
+export PIPEWIRE_RUNTIME_DIR="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_STATE_HOME="$tmp"
+export XDG_CONFIG_HOME="$tmp" GIO_USE_VFS=local
+
+pipewire >"$tmp/pipewire.log" 2>&1 &
+children+=("$!")
+for _ in {1..100}; do
+    if [[ -S "$tmp/pipewire-0" ]]; then break; fi
+    sleep 0.05
+done
+test -S "$tmp/pipewire-0" || { cat "$tmp/pipewire.log" >&2; exit 1; }
+wireplumber -p policy >"$tmp/policy.log" 2>&1 &
+children+=("$!")
+wait_for_port() {
+    for _ in {1..50}; do
+        if pw-link -l -i -o | grep -F "$1" >/dev/null; then return 0; fi
+        sleep 0.05
+    done
+    echo "PipeWire port missing: $1" >&2
+    return 1
+}
+
+create_sink() {
+    pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 node.description=$1 media.class=Audio/Sink audio.position=[ FL FR ] object.linger=true }"
+    wait_for_port "$1:playback_FL"
+}
+create_sink rindra-test-sink
+id=pipewire:rindra-test-sink
+# Refuse to send even a test tone if the server has any other output.
+[[ $("$binary" outputs | grep '^  pipewire:') == "  $id" ]] || exit 1
+pw-record --raw --target rindra-test-sink --rate 48000 --format f32 --channels 2 \
+    --properties='{ stream.capture.sink=true }' - >"$tmp/monitor.f32" &
+recorder=$!
+children+=("$recorder")
+wait_for_port "pw-record:input_FL"
+timeout 10s "$binary" check "$id" --tone --frames 128
+kill -INT "$recorder"
+wait "$recorder" || true
+unset 'children[-1]'
+
+python3 - "$tmp/monitor.f32" <<'PY'
+from array import array
+from pathlib import Path
+import sys
+
+data = array("f", Path(sys.argv[1]).read_bytes())
+starts = []
+for channel in (data[::2], data[1::2]):
+    active = [i for i, sample in enumerate(channel) if abs(sample) > 1e-6]
+    if not active or not 0.0099 < max(map(abs, channel)) <= 0.01001:
+        sys.exit("Missing tone or incorrect peak")
+    if abs(active[-1] - active[0] - 19200) > 8:
+        sys.exit("Incorrect burst duration")
+    starts.append(active[0])
+if starts[1] - starts[0] != 36000:
+    sys.exit("Incorrect channel order or separation")
+print("PASS stereo level, duration and channel order")
+PY
+
+create_sink rindra-spare
+node=$(pw-dump | python3 -c 'import json,sys
+print(next(n["id"] for n in json.load(sys.stdin)
+           if n.get("info", {}).get("props", {}).get("node.name") == "rindra-test-sink"))')
+timeout 10s "$binary" check "$id" --frames 128 >"$tmp/disconnect.log" 2>&1 &
+probe=$!
+children+=("$probe")
+wait_for_port "rindra:output_FL"
+sleep 0.25
+pw-cli destroy "$node"
+if wait "$probe"; then echo "Unexpected success after output removal" >&2; exit 1; fi
+unset 'children[-1]'
+cat "$tmp/disconnect.log"
+grep -Eq 'Output lost|stopped responding' "$tmp/disconnect.log"
+if "$binary" check "$id" >"$tmp/reopen.log" 2>&1; then exit 1; fi
+grep -q 'is unavailable' "$tmp/reopen.log"
+echo "PASS disconnect and missing output with a second sink available"
