@@ -17,6 +17,12 @@ publish.workspace = true
 
 [features]
 audio = ["dep:cpal"]
+midi = ["dep:midir", "dep:rtrb", "dep:rindra-core"]
+
+[dependencies]
+rindra-core = { path = "crates/rindra-core", optional = true }
+midir = { version = "=0.11.2", optional = true }
+rtrb = { version = "=0.4.1", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "=0.18.2", optional = true, features = ["pipewire"] }

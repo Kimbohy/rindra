@@ -2,7 +2,7 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Engine and native output check.** The [core](crates/rindra-core/src/lib.rs) routes timed MIDI events and mixes supplied stereo samples in memory. The optional audio build opens a selected stereo pair. PipeWire has run on Debian. The Windows WASAPI path has been compile-checked. Hardware MIDI, instrument plugins and the graphical interface are still ahead.
+**Status · Engine and native output check.** The [core](crates/rindra-core/src/lib.rs) routes timed MIDI events and mixes supplied stereo samples in memory. The optional audio build opens a selected stereo pair. PipeWire has run on Debian. The Windows WASAPI path has been compile-checked. MIDI capture has been tested with virtual ALSA ports. Physical keyboards, instrument plugins and the graphical interface still need testing or implementation.
 
 ## Run the first session
 
@@ -14,6 +14,20 @@ cargo test --locked --workspace
 ```
 
 The [example](crates/rindra-core/examples/first_session.rs) prints eight messages. Two simulated keyboards play C4. When the piano is transposed, its original release still goes to note 60. The next strike goes to 62. The bass keeps its own octave shift. This demonstration is silent.
+
+## Check MIDI inputs without sound
+
+On Debian the `midi` feature uses the ALSA sequencer and needs pkgconf and libasound2-dev to build. Windows uses WinMM. Run these commands with IDs from the current list.
+
+```sh
+cargo build --locked --release --features midi
+./target/release/rindra inputs
+./target/release/rindra monitor 'INPUT_ID' 'SECOND_ID'
+```
+
+Select one to eight different ports. The monitor shows attacks, releases, velocity and sustain (CC64) on all 16 channels. Press Ctrl+C to stop. IDs can change when devices reconnect. Rindra polls port IDs and names every 100 ms and stops a missing or overloaded input independently. Re-run the command with fresh IDs to reconnect. A quick unplug and return with the same identity between polls can go undetected.
+
+On Linux, `cargo test --locked -p rindra --features midi -- --ignored two_virtual_keyboards` exercises two temporary ALSA ports and removes them during capture.
 
 ## Native audio preview
 
