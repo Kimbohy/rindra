@@ -101,7 +101,10 @@ fn a_full_press_pool_releases_the_input_and_requires_a_fresh_connection() {
     assert_eq!(e.statistics().stale_inputs, 1);
     assert_eq!(e.held_presses(), 0);
     assert_eq!(e.events(0)[1].message, OFF);
-    assert!(e.connect(0).is_some());
+    assert!(!e.is_connected(a));
+    let replacement = e.connect(0).unwrap();
+    assert!(e.is_connected(replacement));
+    assert!(!e.is_connected(a));
 }
 
 #[test]
@@ -315,4 +318,22 @@ fn an_old_release_cannot_terminate_a_new_voice_after_recovery() {
     assert_eq!(e.events(1)[0].message, ON);
     run(&mut e, &[a.midi(1, OFF)]);
     assert_eq!(e.events(1)[0].message, OFF);
+}
+
+#[test]
+fn mix_prepared_instrument_buffers_in_place() {
+    let (mut e, _) = setup(Limits::default());
+    run(&mut e, &[]);
+    let instruments = [
+        (e.ticket(0).unwrap(), PIANO),
+        (e.ticket(1).unwrap(), STRINGS),
+    ];
+    let mut main = [[0.0; 2]; 4];
+    let blocks = instruments.iter().map(|(ticket, samples)| AudioBlock {
+        ticket: *ticket,
+        samples,
+    });
+    assert_eq!(e.mix_iter(0, blocks, &mut main).mixed, 2);
+    assert_eq!(main[0], [0.5, -0.125]);
+    assert_eq!(main[1], [0.25, 0.25]);
 }

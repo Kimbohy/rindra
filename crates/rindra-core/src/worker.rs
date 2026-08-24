@@ -10,6 +10,7 @@ pub struct Ticket {
     pub frames: u32,
 }
 
+#[derive(Clone, Copy)]
 pub struct AudioBlock<'a> {
     pub ticket: Ticket,
     pub samples: &'a [[f32; 2]],
@@ -132,6 +133,17 @@ impl Engine {
         &mut self,
         start: u64,
         blocks: &[AudioBlock<'_>],
+        main: &mut [[f32; 2]],
+    ) -> MixReport {
+        self.mix_iter(start, blocks.iter().copied(), main)
+    }
+
+    /// Mix directly from prepared instrument buffers without allocating a
+    /// temporary list of borrowed blocks in the audio callback.
+    pub fn mix_iter<'a>(
+        &mut self,
+        start: u64,
+        blocks: impl IntoIterator<Item = AudioBlock<'a>>,
         main: &mut [[f32; 2]],
     ) -> MixReport {
         main.fill([0.0; 2]);

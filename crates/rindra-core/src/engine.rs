@@ -141,6 +141,13 @@ impl Engine {
         })
     }
 
+    /// False after removal, press exhaustion or replacement by a newer input.
+    pub fn is_connected(&self, port: Connection) -> bool {
+        self.inputs
+            .get(port.input)
+            .is_some_and(|s| s.connected && s.generation == port.generation)
+    }
+
     pub fn sample(&self) -> u64 {
         self.clock
     }
@@ -275,10 +282,7 @@ impl Engine {
     }
 
     fn current(&mut self, port: Connection) -> bool {
-        let valid = self
-            .inputs
-            .get(port.input)
-            .is_some_and(|s| s.connected && s.generation == port.generation);
+        let valid = self.is_connected(port);
         if !valid {
             self.stats.stale_inputs += 1;
         }
