@@ -1,7 +1,11 @@
 //! Native output discovery. The host is selected explicitly on each platform.
 mod check;
+#[cfg(feature = "midi")]
+mod play;
 mod stream;
 pub use check::check;
+#[cfg(feature = "midi")]
+pub use play::play;
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{DeviceId, HostId};

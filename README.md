@@ -2,9 +2,32 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Engine and native output check.** The [core](crates/rindra-core/src/lib.rs) routes timed MIDI events and mixes supplied stereo samples in memory. The optional audio build opens a selected stereo pair. PipeWire has run on Debian. The Windows WASAPI path has been compile-checked. MIDI capture has been tested with virtual ALSA ports. Physical keyboards, instrument plugins and the graphical interface still need testing or implementation.
+**Status · Playable command-line preview.** Use one or more MIDI keyboards to play a small built-in sine instrument through a selected stereo output. Debian uses ALSA and PipeWire. Windows WinMM and WASAPI have passed a compile check. Physical keyboards, Windows playback, plugin hosting and the graphical interface are still ahead.
 
-## Run the first session
+## Play with a keyboard
+
+Build with both features after setting up the [native dependencies](design/build-and-release.md#native-setup-when-needed). On Windows use `target\release\rindra.exe` in PowerShell.
+
+```sh
+cargo build --locked --release --features audio,midi
+./target/release/rindra inputs
+./target/release/rindra outputs
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --frames 128
+```
+
+Replace the quoted IDs with the ones from the lists. Start at low volume. For two keyboards, put both input IDs after the output ID. Omit `--frames 128` to use the device default. Each input gets a separate 32-voice sine instrument with velocity and channel-specific sustain. Play the same note on both keyboards and release just one to hear the other continue.
+
+During playback type a command and press Enter.
+
+| Command | Result |
+|---|---|
+| `transpose 2` | Raise new notes by two semitones. Use −48 through 48, or 0 to reset. Held keys keep their original releases. |
+| `panic` or `p` | Clear sounding notes, pedals and pending attacks on the next render block. |
+| `quit` or `q` | Stop playback. Closing standard input also ends the session. |
+
+The preview supports stereo callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. The sine instrument is for checking the signal path. It does not load VSTs.
+
+## Run the offline session
 
 From this directory with Rust 2024 support, run the example and tests. The core has no third-party dependencies.
 

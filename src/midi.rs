@@ -31,7 +31,7 @@ fn decode(bytes: &[u8]) -> Option<(u8, Message)> {
     Some(((status & 15) + 1, message))
 }
 
-struct Writer {
+pub(crate) struct Writer {
     queue: Producer<Event>,
     lost: Arc<AtomicBool>,
 }
@@ -42,12 +42,17 @@ pub struct Reader {
 }
 
 impl Reader {
+    #[cfg(feature = "audio")]
+    pub fn stop(&self) {
+        self.lost.store(true, Ordering::Release);
+    }
+
     pub fn lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
     }
 }
 
-fn pipe() -> (Writer, Reader) {
+pub(crate) fn pipe() -> (Writer, Reader) {
     let (tx, rx) = RingBuffer::new(CAPACITY);
     let lost = Arc::new(AtomicBool::new(false));
     (
@@ -60,7 +65,7 @@ fn pipe() -> (Writer, Reader) {
 }
 
 impl Writer {
-    fn capture(&mut self, at: Instant, bytes: &[u8]) {
+    pub(crate) fn capture(&mut self, at: Instant, bytes: &[u8]) {
         if self.lost.load(Ordering::Acquire) {
             return;
         }
@@ -178,7 +183,7 @@ impl Inputs {
                 continue;
             }
             let reason = if port.lost.load(Ordering::Acquire) {
-                "MIDI queue overflow"
+                "MIDI queue or routing capacity exceeded"
             } else if select(&self.watcher, &port.id)
                 .and_then(|p| self.watcher.port_name(&p).ok())
                 .as_ref()

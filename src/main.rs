@@ -12,6 +12,8 @@ fn run(args: &[String]) -> Result<(), String> {
         _ if args.is_empty() || matches!(args, [arg] if arg == "--help" || arg == "-h") => {
             println!("Rindra · Engine preview");
             println!("  cargo run --example first_session   Trace two simulated keyboards");
+            #[cfg(all(feature = "audio", feature = "midi"))]
+            println!("  rindra play <OUTPUT> <INPUT> [INPUT ...] [--frames N]   Play the sine instrument");
             #[cfg(feature = "midi")]
             {
                 println!("  rindra inputs                      List MIDI inputs");
@@ -29,6 +31,9 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("  cargo run --features audio -- outputs   List audio outputs");
             Ok(())
         }
+        #[cfg(all(feature = "audio", feature = "midi"))]
+        [cmd, id, args @ ..] if cmd == "play" => audio::play(id, args),
+        [cmd, ..] if cmd == "play" => Err("Build with --features audio,midi and use rindra play OUTPUT INPUT [INPUT ...] [--frames N].".into()),
         #[cfg(feature = "midi")]
         [cmd] if cmd == "inputs" => midi::list(),
         #[cfg(feature = "midi")]
