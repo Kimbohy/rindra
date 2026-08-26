@@ -34,3 +34,26 @@ The script starts a private PipeWire server with a virtual stereo output and rec
 2. Removing the selected output during a silent check stopped callbacks. Rindra detected the stall and returned an error. Opening the missing ID again failed even with a spare output available.
 
 The Windows x64 MSVC target passed `cargo check` with WASAPI enabled. Linking, playback and device loss on Windows 11 remain pending. Record follow-up measurements on the [test sheet](test-run.md).
+
+## MIDI to audio on two virtual keyboards
+
+On 21 December 2026, three short runs of the release player at `cdef242` passed on the same Debian machine. Each used two temporary ALSA sequencer sources, midir 0.11.2, the Rindra engine, two built-in sine instruments and the private PipeWire output at 48 kHz stereo f32. No physical keyboard or speakers participated.
+
+To repeat with the ALSA sequencer available and the [native build dependencies](build-and-release.md#native-setup-when-needed) installed, run the following from the project root.
+
+```sh
+cargo build --locked --release --features audio,midi
+./scripts/check-pipewire.sh --play
+```
+
+The [performance test](../src/audio/play/tests.rs) starts the actual CLI. Input 1 holds A4 with CC64 after key release. Input 2 adds A5 on channel 16. Removing input 1 leaves only A5. Panic silences both. Transposing by 12 semitones makes the next softer A4 on input 2 sound as A5. A zero-velocity Note On releases it.
+
+The [recording check](../scripts/check-keyboard.py) examines 440 Hz and 880 Hz over 25 ms windows and requires the successive states to persist for at least 125 ms. It checks both channels, the quieter velocity and silence after Panic and release. Separate in-memory tests cover the same note on the same channel from different keyboards, queue overflow and sample offsets.
+
+| Trial | Frames requested and observed | Callbacks | Worst render (ms) | Over budget | Reported xruns |
+|---|---:|---:|---:|---:|---:|
+| 1 | 128 | 914 | 0.019 | 0 | 0 |
+| 2 | 128 | 914 | 0.026 | 0 | 0 |
+| 3 | 128 | 912 | 0.036 | 0 | 0 |
+
+The render measurement includes event collection, routing, synthesis, mixing and output conversion. The test does not measure physical key-to-sound latency, time to detect a device change, or performance with external plugins. A physical keyboard, sustain pedal and Windows 11 run remain pending.

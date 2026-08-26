@@ -7,7 +7,12 @@ for tool in pipewire wireplumber pw-cli pw-record pw-dump pw-link python3 dbus-r
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 if [[ ${1:-} != --isolated ]]; then
-    exec dbus-run-session -- bash "$0" --isolated
+    exec dbus-run-session -- bash "$0" --isolated "$@"
+fi
+shift
+if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play ) ]]; then
+    echo "Usage: $0 [--play]" >&2
+    exit 1
 fi
 binary=./target/release/rindra
 test -x "$binary" || { echo "Build the release audio binary first." >&2; exit 1; }
@@ -49,15 +54,22 @@ create_sink rindra-test-sink
 id=pipewire:rindra-test-sink
 # Refuse to send even a test tone if the server has any other output.
 [[ $("$binary" outputs | grep '^  pipewire:') == "  $id" ]] || exit 1
-pw-record --raw --target rindra-test-sink --rate 48000 --format f32 --channels 2 \
-    --properties='{ stream.capture.sink=true }' - >"$tmp/monitor.f32" &
-recorder=$!
-children+=("$recorder")
-wait_for_port "pw-record:input_FL"
+record() {
+    pw-record --raw --target rindra-test-sink --rate 48000 --format f32 --channels 2 \
+        --properties='{ stream.capture.sink=true }' - >"$tmp/$1.f32" &
+    recorder=$!
+    children+=("$recorder")
+    wait_for_port "pw-record:input_FL"
+}
+finish_recording() {
+    kill -INT "$recorder"
+    wait "$recorder" || true
+    unset 'children[-1]'
+}
+
+record monitor
 timeout 10s "$binary" check "$id" --tone --frames 128
-kill -INT "$recorder"
-wait "$recorder" || true
-unset 'children[-1]'
+finish_recording
 
 python3 - "$tmp/monitor.f32" <<'PY'
 from array import array
@@ -77,6 +89,14 @@ if starts[1] - starts[0] != 36000:
     sys.exit("Incorrect channel order or separation")
 print("PASS stereo level, duration and channel order")
 PY
+
+if [[ ${1:-} == --play ]]; then
+    record keyboard
+    RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
+        --features audio,midi private_keyboard_performance -- --ignored --nocapture
+    finish_recording
+    python3 scripts/check-keyboard.py "$tmp/keyboard.f32"
+fi
 
 create_sink rindra-spare
 node=$(pw-dump | python3 -c 'import json,sys

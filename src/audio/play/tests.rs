@@ -137,3 +137,64 @@ fn full_input_cannot_replay_old_audio_or_drop_another_keyboard() {
     assert_eq!(player.engine.held_presses(), 1);
     assert!(!player.engine.is_connected(player.instruments[0].connection));
 }
+
+/// The script provisions and records the isolated stereo sink. Keep this
+/// separate from the tests that can run on an ordinary desktop.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "only run through scripts/check-pipewire.sh --play"]
+fn private_keyboard_performance() {
+    use crate::midi::virtual_ports::keyboard;
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let binary = std::env::var("RINDRA_TEST_PLAYER").expect("Use scripts/check-pipewire.sh --play");
+    let (a, mut first) = keyboard("left");
+    let (b, mut second) = keyboard("right");
+    let mut child = Command::new(binary)
+        .args([
+            "play",
+            "pipewire:rindra-test-sink",
+            &a,
+            &b,
+            "--frames",
+            "128",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut console = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    loop {
+        let line = lines.next().expect("Player exited during startup").unwrap();
+        println!("{line}");
+        if line.starts_with("Sine instrument") {
+            break;
+        }
+    }
+    let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+    pause(300);
+    first.send(&[0x90, 69, 127]).unwrap();
+    first.send(&[0xb0, 64, 127]).unwrap();
+    pause(60);
+    first.send(&[0x80, 69, 0]).unwrap();
+    pause(300);
+    second.send(&[0x9f, 81, 127]).unwrap();
+    pause(350);
+    drop(first);
+    pause(500);
+    writeln!(console, "panic").unwrap();
+    pause(300);
+    writeln!(console, "transpose 12").unwrap();
+    pause(100);
+    second.send(&[0x9f, 69, 64]).unwrap();
+    pause(300);
+    second.send(&[0x9f, 69, 0]).unwrap();
+    pause(250);
+    writeln!(console, "quit").unwrap();
+    for line in lines {
+        println!("{}", line.unwrap());
+    }
+    assert!(child.wait().unwrap().success());
+}

@@ -48,7 +48,7 @@ cargo test --workspace --all-features --locked
 cargo build --workspace --release --all-features --locked
 ```
 
-Use `cargo test --locked -p rindra-core` for the dependency-free engine alone. On Debian, run [the private PipeWire test](pipewire-baseline.md#isolated-routing-and-device-loss) after the audio build. Later add an offline render comparison, deliberate worker stall and exit, and corrupted project recovery. Keep commercial plugins and activation data out of CI. A future [CI workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) should report Linux and Windows independently. Run physical checks manually, even when automated checks pass.
+Use `cargo test --locked -p rindra-core` for the dependency-free engine alone. On Debian, run [the private PipeWire test](pipewire-baseline.md#isolated-routing-and-device-loss) after the audio build. Include [the virtual keyboard performance](pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) when both native features are enabled. Later add an offline render comparison, deliberate worker stall and exit, and corrupted project recovery. Keep commercial plugins and activation data out of CI. A future [CI workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) should report Linux and Windows independently. Run physical checks manually, even when automated checks pass.
 
 | Evidence | Pass condition | Today |
 |---|---|---|

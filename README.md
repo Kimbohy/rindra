@@ -27,6 +27,8 @@ During playback type a command and press Enter.
 
 The preview supports stereo callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. The sine instrument is for checking the signal path. It does not load VSTs.
 
+Without a physical keyboard on Debian, run `./scripts/check-pipewire.sh --play` after the combined release build. The [two-keyboard test](design/pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) records a virtual output and checks the notes, velocity and silence automatically.
+
 ## Run the offline session
 
 From this directory with Rust 2024 support, run the example and tests. The core has no third-party dependencies.
