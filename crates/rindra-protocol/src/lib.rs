@@ -1,0 +1,114 @@
+//! Control messages only. Audio samples never travel as JSON.
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::io::{self, Read, Write};
+
+const HEADER: [u8; 4] = *b"RIN\x01";
+const MAX_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum Request {
+    Scan,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Class {
+    pub id: String,
+    pub name: String,
+    pub vendor: String,
+    pub version: String,
+    pub categories: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum Reply {
+    Classes(Vec<Class>),
+    Failed(String),
+}
+
+pub fn valid_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn length(len: usize) -> io::Result<usize> {
+    if (1..=MAX_BYTES).contains(&len) {
+        Ok(len)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid worker frame length",
+        ))
+    }
+}
+
+pub fn send(mut writer: impl Write, message: &impl Serialize) -> io::Result<()> {
+    let bytes = serde_json::to_vec(message)?;
+    let size = length(bytes.len())? as u32;
+    writer.write_all(&HEADER)?;
+    writer.write_all(&size.to_le_bytes())?;
+    writer.write_all(&bytes)?;
+    writer.flush()
+}
+
+pub fn receive<T: DeserializeOwned>(mut reader: impl Read) -> io::Result<T> {
+    let mut header = [0; 4];
+    reader.read_exact(&mut header)?;
+    if header != HEADER {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "incompatible worker protocol",
+        ));
+    }
+    let mut size = [0; 4];
+    reader.read_exact(&mut size)?;
+    let mut bytes = vec![0; length(u32::from_le_bytes(size) as usize)?];
+    reader.read_exact(&mut bytes)?;
+    serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separate_frames_preserve_metadata() {
+        let mut bytes = Vec::new();
+        let reply = Reply::Classes(vec![Class {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            name: "Pianô".into(),
+            vendor: "Rindra".into(),
+            version: "1".into(),
+            categories: vec!["Instrument".into(), "Synth".into()],
+        }]);
+        send(&mut bytes, &Request::Scan).unwrap();
+        send(&mut bytes, &reply).unwrap();
+        let mut source = &bytes[..];
+        assert_eq!(receive::<Request>(&mut source).unwrap(), Request::Scan);
+        assert_eq!(receive::<Reply>(&mut source).unwrap(), reply);
+        assert!(source.is_empty());
+    }
+
+    #[test]
+    fn rejects_bad_versions_invalid_json_short_and_oversized_frames() {
+        for input in [
+            b"RIN\x02".as_slice(),
+            b"RIN\x01\0\0\0\0",
+            b"RIN\x01\xff\xff\xff\xff",
+            b"RIN\x01\x01\0\0\0?",
+            b"RIN\x01\x04\0\0\0ab",
+        ] {
+            assert!(receive::<Request>(input).is_err());
+        }
+        let mut output = Vec::new();
+        assert!(send(&mut output, &Reply::Failed("x".repeat(MAX_BYTES))).is_err());
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn validates_exact_class_ids() {
+        assert!(valid_id("0123456789abcdef0123456789ABCDEF"));
+        assert!(!valid_id("not-a-class"));
+        assert!(!valid_id(&"Z".repeat(32)));
+    }
+}
