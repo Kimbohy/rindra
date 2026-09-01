@@ -4,6 +4,20 @@ A free, open-source instrument rack for MIDI keyboard players. The plan is to pl
 
 **Status · Playable command-line preview.** Use one or more MIDI keyboards to play a small built-in sine instrument through a selected stereo output. Debian uses ALSA and PipeWire. Windows WinMM and WASAPI have passed a compile check. Physical keyboards, Windows playback, plugin hosting and the graphical interface are still ahead.
 
+## Find native VST3 plugins
+
+Build the application and its companion `rindra-worker` together. Keep them in the same directory. The Linux worker requires libxcb1-dev. Use the [native build prerequisites](design/build-and-release.md#native-setup-when-needed) for the combined build.
+
+```sh
+cargo build --locked --workspace --release --all-features
+./target/release/rindra scan
+./target/release/rindra scan /usr/lib/vst3/ZamEQ2.vst3
+```
+
+With no paths, Rindra searches `~/.vst3`, `/usr/local/lib/vst3` and `/usr/lib/vst3` on Linux. On Windows it looks in the shared and per-user VST3 folders. Pass one or more folders or bundles to check only those paths. Each invocation scans afresh.
+
+Use trusted plugins. A separate process contains crashes and hangs, but runs with your account's permissions. Each bundle gets a ten-second deadline. The scan continues after failures and returns a nonzero exit code if anything failed. It reports the factory's audio classes, vendor, version, categories and IDs. A listing alone cannot establish that a sound plays.
+
 ## Play with a keyboard
 
 Build with both features after setting up the [native dependencies](design/build-and-release.md#native-setup-when-needed). On Windows use `target\release\rindra.exe` in PowerShell.

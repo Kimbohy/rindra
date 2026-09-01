@@ -1030,6 +1030,7 @@ dependencies = [
  "cpal",
  "midir",
  "rindra-core",
+ "rindra-protocol",
  "rtrb 0.4.1",
 ]
 

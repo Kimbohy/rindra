@@ -6,11 +6,13 @@ use std::process::ExitCode;
 mod audio;
 #[cfg(feature = "midi")]
 mod midi;
+mod plugins;
 
 fn run(args: &[String]) -> Result<(), String> {
     match args {
         _ if args.is_empty() || matches!(args, [arg] if arg == "--help" || arg == "-h") => {
             println!("Rindra · Engine preview");
+            println!("  rindra scan [PATH ...]             Find native VST3 classes in isolated workers");
             println!("  cargo run --example first_session   Trace two simulated keyboards");
             #[cfg(all(feature = "audio", feature = "midi"))]
             println!("  rindra play <OUTPUT> <INPUT> [INPUT ...] [--frames N]   Play the sine instrument");
@@ -31,6 +33,7 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("  cargo run --features audio -- outputs   List audio outputs");
             Ok(())
         }
+        [cmd, paths @ ..] if cmd == "scan" => plugins::scan(paths),
         #[cfg(all(feature = "audio", feature = "midi"))]
         [cmd, id, args @ ..] if cmd == "play" => audio::play(id, args),
         [cmd, ..] if cmd == "play" => Err("Build with --features audio,midi and use rindra play OUTPUT INPUT [INPUT ...] [--frames N].".into()),
