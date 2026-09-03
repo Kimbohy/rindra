@@ -29,6 +29,8 @@ Use the 32-digit class ID from `scan` if the bundle exports several audio classe
 
 The report shows active channels, MIDI and pedal mapping, editor availability, reported latency, peak level and the first sample above the detection threshold. Silence, invalid samples and failed loads return an error. An instrument may require a library or preset before it can produce sound. A successful probe leaves editor behavior, sustain response and live timing to be verified separately.
 
+See the [Debian plugin results and crash test](design/vst3-baseline.md) for the two native instruments, tested effects and known failures.
+
 ## Play with a keyboard
 
 Build with both features after setting up the [native dependencies](design/build-and-release.md#native-setup-when-needed). On Windows use `target\release\rindra.exe` in PowerShell.

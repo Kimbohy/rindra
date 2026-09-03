@@ -8,7 +8,7 @@ Use one Rust workspace for both platforms. Keep the musical rules testable with 
 
 ## Start with a small workspace
 
-The workspace currently contains the root executable scaffold and [rindra-core](../crates/rindra-core/src/lib.rs). The protocol and plugin worker packages will follow. The current [worker model](../crates/rindra-core/src/worker.rs) uses in-memory queues and samples.
+The workspace includes the [application](../src/main.rs), [rindra-core](../crates/rindra-core/src/lib.rs), [rindra-protocol](../crates/rindra-protocol/src/lib.rs) and [rindra-worker](../crates/rindra-worker/src/main.rs). The [native worker](vst3-baseline.md) handles discovery and offline processing. The current [live mixer](../crates/rindra-core/src/worker.rs) still uses in-memory buffers.
 
 | Package | Responsibilities | Boundaries |
 |---|---|---|

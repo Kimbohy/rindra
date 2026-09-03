@@ -2,7 +2,7 @@
 
 [Technology decisions](implementation-baseline.md) · [First engine tests](engine-tests.md) · [Windows workflow](platforms.md) · [Run sheet](test-run.md)
 
-**Implementation update · 21 December 2026.** The workspace, [Debian offline tests](engine-tests.md) and [first PipeWire output checks](pipewire-baseline.md) are complete. The environment observations below describe the earlier preflight. Windows execution, plugin testing, CI and release are pending.
+**Implementation update · 21 December 2026.** The workspace, [engine tests](engine-tests.md), [PipeWire and MIDI checks](pipewire-baseline.md) and [first native VST3 tests](vst3-baseline.md) are complete. The environment observations below describe the earlier preflight. Windows execution, live plugin playback, CI and release are pending.
 
 ## What is available
 
@@ -19,9 +19,9 @@
 
 Rindra has its own local Git repository inside a larger working tree. Run Git commands from the Rindra root and follow the [commit workflow](../AGENTS.md). Keep private racks, plugin data and local results under `.rindra-local/`, outside public fixtures.
 
-1. Keep the existing root package `rindra`. Make the root manifest a workspace with [resolver 3](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-resolver.html) and shared edition and license fields. Add `crates/rindra-core` first. Create `crates/rindra-protocol` and `crates/rindra-worker` only when their tests begin. Use one workspace [lockfile](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html).
+1. Keep the existing root package `rindra`. Make the root manifest a workspace with [resolver 3](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-resolver.html) and shared edition and license fields. Add `crates/rindra-core` first. The `crates/rindra-protocol` and `crates/rindra-worker` packages are now part of the workspace. Use one workspace [lockfile](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html).
 2. The unused [VST 2.4 scaffold dependency](https://docs.rs/crate/vst/0.4.0) was removed during the first Rust change. The lockfile includes CPAL for the optional audio feature. Keep the core free of third-party dependencies. No native library is needed for its tests.
-3. Keep the root executable separate from the worker. Version their protocol together. Keep both packages private to the workspace with `publish = false` until there is an intentional registry release. Apply the [workspace ownership rules](rust-architecture.md#start-with-a-small-workspace).
+3. Keep the root executable separate from the worker. Version their protocol together. Keep all packages private to the workspace with `publish = false` until there is an intentional registry release. Apply the [workspace ownership rules](rust-architecture.md#start-with-a-small-workspace).
 
 ## Native setup when needed
 

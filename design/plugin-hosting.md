@@ -2,7 +2,7 @@
 
 [Product design](conception.md) · [Live scene changes](scene-change.html) · [Audio routing](audio-routing.md)
 
-**Starting approach.** Use the [shared VST3 worker adapter](implementation-baseline.md) for Debian and Windows 11. Check a native Linux effect and a bridged Windows instrument early. The current plugin scope covers Linux and Windows builds only. Rindra owns the instrument pool, MIDI routing, live transitions and mixer. Keep the adapter replaceable. No plugin has run in Rindra yet.
+**Starting approach.** Use the [shared VST3 worker adapter](implementation-baseline.md) for Debian and Windows 11. Check a native Linux effect and a bridged Windows instrument early. The current plugin scope covers Linux and Windows builds only. Rindra owns the instrument pool, MIDI routing, live transitions and mixer. Keep the adapter replaceable. The [first native checks](vst3-baseline.md) cover discovery, offline rendering and scan failures. Live plugin playback remains pending.
 
 ## Try the session check
 
