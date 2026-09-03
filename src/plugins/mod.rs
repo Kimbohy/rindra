@@ -158,6 +158,93 @@ pub fn scan(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn choose<'a>(classes: &'a [Class], requested: Option<&str>) -> Result<&'a Class, String> {
+    let Some(id) = requested else {
+        return match classes {
+            [only] => Ok(only),
+            _ => Err("Choose an explicit class ID from rindra scan for this bundle.".into()),
+        };
+    };
+    if !wire::valid_id(id) {
+        return Err("Expected a 32-digit hexadecimal class ID from rindra scan.".into());
+    }
+    let mut matches = classes.iter().filter(|c| c.id.eq_ignore_ascii_case(id));
+    let Some(class) = matches.next() else {
+        return Err("The selected class no longer exists in this bundle.".into());
+    };
+    if matches.next().is_some() {
+        return Err("The selected class ID is ambiguous.".into());
+    }
+    Ok(class)
+}
+
+pub fn probe(args: &[String]) -> Result<(), String> {
+    let (path, requested) = match args {
+        [file] => (Path::new(file), None),
+        [file, id] => (Path::new(file), Some(id.as_str())),
+        _ => return Err("Use rindra probe BUNDLE.vst3 [CLASS_ID].".into()),
+    };
+    if !bundle(path) {
+        return Err("Select one .vst3 bundle from rindra scan.".into());
+    }
+    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    let classes = inspect(&path).map_err(|e| text(&e))?;
+    let class = choose(&classes, requested)?;
+    println!(
+        "{} · {} {}\n  {}",
+        text(&class.name),
+        text(&class.vendor),
+        text(&class.version),
+        class.id
+    );
+    let request = Request::Probe {
+        id: class.id.clone(),
+    };
+    let Reply::Rendered(report) =
+        worker::request(&path, request, Duration::from_secs(30)).map_err(|e| text(&e))?
+    else {
+        return Err("Expected a processing report.".into());
+    };
+    if report.id != class.id
+        || report.output_channels == 0
+        || report.peak < 0.0
+        || report.first_signal.is_some_and(|i| i >= wire::RATE)
+    {
+        return Err("Worker reported an inconsistent plugin or measurement.".into());
+    }
+    let yes = |flag| if flag { "yes" } else { "no" };
+    println!(
+        "Active channels · {} in · {} out · MIDI input {} · CC64 mapped on Ch 1 {} · editor advertised {}",
+        report.input_channels,
+        report.output_channels,
+        yes(report.midi),
+        yes(report.pedal_mapping),
+        yes(report.editor)
+    );
+    let stimulus = match report.stimulus {
+        wire::Stimulus::Note => "C4 velocity 96",
+        wire::Stimulus::Impulse => "Audio impulse",
+    };
+    println!(
+        "Offline · {} Hz · {} frames per block · {stimulus} at sample 32",
+        wire::RATE,
+        wire::FRAMES
+    );
+    println!(
+        "Reported plugin latency · {} samples · peak {:.6}",
+        report.latency_samples, report.peak
+    );
+    match report.first_signal {
+        Some(n) => println!("First signal above −120 dBFS · sample {n}"),
+        None => {
+            return Err(
+                "No signal detected. Check the default sound, routing and activation.".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +267,26 @@ mod tests {
         );
         assert_eq!(found.errors.len(), 1);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn multi_class_bundles_require_an_exact_unique_selection() {
+        let a = Class {
+            id: "A".repeat(32),
+            name: "Synth".into(),
+            vendor: "Vendor".into(),
+            version: "1".into(),
+            categories: vec![],
+        };
+        let mut b = a.clone();
+        b.id = "B".repeat(32);
+        let both = [a, b];
+        assert_eq!(choose(&both[..1], None).unwrap(), &both[0]);
+        assert!(choose(&both, None).is_err());
+        assert_eq!(choose(&both, Some(&"b".repeat(32))).unwrap(), &both[1]);
+        assert!(choose(&both, Some(&"c".repeat(32))).is_err());
+        assert!(choose(&both, Some("invalid")).is_err());
+        let duplicate = [both[0].clone(), both[0].clone()];
+        assert!(choose(&duplicate, Some(&both[0].id)).is_err());
     }
 }

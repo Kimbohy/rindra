@@ -12,6 +12,7 @@ fn run(args: &[String]) -> Result<(), String> {
     match args {
         _ if args.is_empty() || matches!(args, [arg] if arg == "--help" || arg == "-h") => {
             println!("Rindra · Engine preview");
+            println!("  rindra probe <BUNDLE> [CLASS_ID]   Test one VST3 offline without speakers");
             println!("  rindra scan [PATH ...]             Find native VST3 classes in isolated workers");
             println!("  cargo run --example first_session   Trace two simulated keyboards");
             #[cfg(all(feature = "audio", feature = "midi"))]
@@ -33,6 +34,7 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("  cargo run --features audio -- outputs   List audio outputs");
             Ok(())
         }
+        [cmd, args @ ..] if cmd == "probe" => plugins::probe(args),
         [cmd, paths @ ..] if cmd == "scan" => plugins::scan(paths),
         #[cfg(all(feature = "audio", feature = "midi"))]
         [cmd, id, args @ ..] if cmd == "play" => audio::play(id, args),

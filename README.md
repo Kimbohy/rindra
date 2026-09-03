@@ -2,7 +2,7 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Playable command-line preview.** Use one or more MIDI keyboards to play a small built-in sine instrument through a selected stereo output. Debian uses ALSA and PipeWire. Windows WinMM and WASAPI have passed a compile check. Physical keyboards, Windows playback, plugin hosting and the graphical interface are still ahead.
+**Status · Playable command-line preview.** Use one or more MIDI keyboards to play a small built-in sine instrument through a selected stereo output. Debian uses ALSA and PipeWire. Windows WinMM and WASAPI have passed a compile check. Native VST3 discovery and offline rendering work in separate workers. Live VST3 playback, physical keyboard checks, Windows execution and the graphical interface are still ahead.
 
 ## Find native VST3 plugins
 
@@ -17,6 +17,17 @@ cargo build --locked --workspace --release --all-features
 With no paths, Rindra searches `~/.vst3`, `/usr/local/lib/vst3` and `/usr/lib/vst3` on Linux. On Windows it looks in the shared and per-user VST3 folders. Pass one or more folders or bundles to check only those paths. Each invocation scans afresh.
 
 Use trusted plugins. A separate process contains crashes and hangs, but runs with your account's permissions. Each bundle gets a ten-second deadline. The scan continues after failures and returns a nonzero exit code if anything failed. It reports the factory's audio classes, vendor, version, categories and IDs. A listing alone cannot establish that a sound plays.
+
+## Test one VST3 without speakers
+
+```sh
+./target/release/rindra probe /usr/lib/vst3/ZamVerb.vst3
+./target/release/rindra probe 'BUNDLE.vst3' 'CLASS_ID'
+```
+
+Use the 32-digit class ID from `scan` if the bundle exports several audio classes. Rindra checks the current factory, then loads the exact class in a new worker with a 30-second deadline. The worker renders one second at 48 kHz in 128-frame blocks using the default sound. It sends a note to instruments or an impulse to effects. No audio device opens.
+
+The report shows active channels, MIDI and pedal mapping, editor availability, reported latency, peak level and the first sample above the detection threshold. Silence, invalid samples and failed loads return an error. An instrument may require a library or preset before it can produce sound. A successful probe leaves editor behavior, sustain response and live timing to be verified separately.
 
 ## Play with a keyboard
 

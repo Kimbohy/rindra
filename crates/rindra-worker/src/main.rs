@@ -2,6 +2,8 @@
 //! any code from the bundle. The main application owns the deadline.
 #![forbid(unsafe_code)]
 
+mod probe;
+
 use rindra_protocol::{self as wire, Class, Reply, Request};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,6 +44,9 @@ fn main() -> io::Result<()> {
     let request: Request = wire::receive(io::stdin().lock())?;
     let result = match request {
         Request::Scan => classes(&path).map(Reply::Classes),
+        Request::Probe { id } => probe::render(&path, &id)
+            .map(Reply::Rendered)
+            .map_err(|e| e.to_string()),
     };
     wire::send(io::stdout().lock(), &result.unwrap_or_else(Reply::Failed))
 }

@@ -10,9 +10,10 @@ const MAX_BYTES: usize = 256 * 1024;
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     Scan,
+    Probe { id: String },
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Class {
     pub id: String,
     pub name: String,
@@ -21,9 +22,33 @@ pub struct Class {
     pub categories: Vec<String>,
 }
 
+pub const RATE: u32 = 48_000;
+pub const FRAMES: usize = 128;
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum Stimulus {
+    Note,
+    Impulse,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub id: String,
+    pub input_channels: u32,
+    pub output_channels: u32,
+    pub midi: bool,
+    pub pedal_mapping: bool,
+    pub editor: bool,
+    pub latency_samples: u32,
+    pub stimulus: Stimulus,
+    pub peak: f32,
+    pub first_signal: Option<u32>,
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum Reply {
     Classes(Vec<Class>),
+    Rendered(Report),
     Failed(String),
 }
 
