@@ -7,7 +7,7 @@ use vst3_host::{AudioBusConfig, BusDirection, MidiChannel, MidiController, MidiE
 const CHANNEL: MidiChannel = MidiChannel::Ch1;
 const PEDAL: MidiController = MidiController::Midi1(64);
 
-fn channel_count(buses: &[AudioBusConfig]) -> Result<u32, &'static str> {
+pub(crate) fn channel_count(buses: &[AudioBusConfig]) -> Result<u32, &'static str> {
     if buses.len() > 64 || buses.iter().any(|b| b.channel_count > 64) {
         return Err("Audio bus layout exceeds probe limits.");
     }

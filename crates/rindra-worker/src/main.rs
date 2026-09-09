@@ -2,6 +2,7 @@
 //! any code from the bundle. The main application owns the deadline.
 #![forbid(unsafe_code)]
 
+mod live;
 mod probe;
 
 use rindra_protocol::{self as wire, Class, Reply, Request};
@@ -43,6 +44,15 @@ fn main() -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Use rindra scan."))?;
     let request: Request = wire::receive(io::stdin().lock())?;
     let result = match request {
+        Request::Live {
+            id,
+            address,
+            rate,
+            frames,
+            instrument,
+        } => {
+            return live::run(&path, &id, &address, rate, frames, instrument);
+        }
         Request::Scan => classes(&path).map(Reply::Classes),
         Request::Probe { id } => probe::render(&path, &id)
             .map(Reply::Rendered)

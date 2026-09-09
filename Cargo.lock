@@ -1059,7 +1059,9 @@ dependencies = [
 name = "rindra-worker"
 version = "0.1.0"
 dependencies = [
+ "rindra-core",
  "rindra-protocol",
+ "rindra-transport",
  "vst3-host",
 ]
 

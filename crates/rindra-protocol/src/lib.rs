@@ -10,7 +10,16 @@ const MAX_BYTES: usize = 256 * 1024;
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     Scan,
-    Probe { id: String },
+    Probe {
+        id: String,
+    },
+    Live {
+        id: String,
+        address: String,
+        rate: u32,
+        frames: u32,
+        instrument: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +58,12 @@ pub struct Report {
 pub enum Reply {
     Classes(Vec<Class>),
     Rendered(Report),
+    Ready {
+        id: String,
+        latency_samples: u32,
+        channels: u32,
+        pedal: bool,
+    },
     Failed(String),
 }
 
