@@ -1,9 +1,12 @@
-//! Live keyboard preview, one independent test instrument per MIDI port.
+//! Route each input to one or more independent instruments.
+mod options;
 mod synth;
 
 use super::stream::{self, Render};
 use crate::midi::{self, Inputs, Reader};
+use crate::plugins::live::{Process, Remote};
 use cpal::{FromSample, SizedSample};
+use rindra_core::Velocity;
 use rindra_core::{
     AudioBlock, Command, Connection, Engine, Layer, Limits, Scene, Source, Ticket, Timed,
 };
@@ -12,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicI8, Ordering};
 use std::time::Instant;
 use synth::Synth;
 
-const MAX_FRAMES: usize = 8192;
+use rindra_transport::MAX_FRAMES;
 
 #[derive(Default)]
 struct Controls {
@@ -43,48 +46,114 @@ impl Controls {
 }
 
 pub fn play(id: &str, args: &[String]) -> Result<(), String> {
-    let (ids, frames) = match args {
-        [ids @ .., flag, value] if flag == "--frames" => match value.parse::<u32>() {
-            Ok(n @ 1..=8192) => (ids, Some(n)),
-            _ => return Err("Expected --frames followed by 1 to 8192 frames.".into()),
-        },
-        _ => (args, None),
-    };
-    if ids.is_empty() || ids.iter().any(|id| id.starts_with("--")) {
-        return Err("Use rindra play OUTPUT INPUT [INPUT ...] [--frames N].".into());
+    let options = options::Options::parse(args)?;
+    let endpoint = stream::prepare(id, options.frames)?;
+    let rate = endpoint.config.sample_rate;
+    let mut processes = Vec::new();
+    let mut layers = Vec::new();
+    if !options.layers.is_empty() {
+        let delay = options.frames.unwrap();
+        println!("VST3 worker delay · {delay} frames at {rate} Hz");
+        for spec in options.layers {
+            match Process::load(spec.path, spec.class, layers.len(), rate, delay) {
+                Ok((process, remote)) => {
+                    println!("  Input {} · {} dB", spec.input + 1, spec.gain_db);
+                    processes.push(process);
+                    layers.push(Instrument::new(
+                        spec.input,
+                        Sound::Plugin(Box::new(remote)),
+                        spec.velocity,
+                        10.0f32.powf(spec.gain_db / 20.0),
+                    ));
+                }
+                Err(e) => eprintln!("Skipped {} · {e}", spec.path.display()),
+            }
+        }
+        if layers.is_empty() {
+            return Err("No VST3 instrument could start. Main stays silent.".into());
+        }
     }
-    let endpoint = stream::prepare(id, frames)?;
-    let (mut inputs, readers) = Inputs::open(ids)?;
+    let (mut inputs, readers) = Inputs::open(options.ids)?;
     let controls = Arc::new(Controls::default());
-    let player = Player::new(endpoint.config.sample_rate, readers, controls.clone())?;
+    let player = if layers.is_empty() {
+        Player::new(rate, readers, controls.clone())?
+    } else {
+        Player::prepare(
+            rate,
+            readers,
+            controls.clone(),
+            layers,
+            options.frames.unwrap() as usize,
+        )?
+    };
     let console = controls.clone();
     std::thread::Builder::new()
         .name("Rindra console".into())
         .spawn(move || console.listen())
         .map_err(|e| e.to_string())?;
-    println!("Sine instrument · type panic, transpose N or quit and press Enter");
+    let label = if processes.is_empty() {
+        "Sine instrument"
+    } else {
+        "VST3 instruments"
+    };
+    println!("{label} · type panic, transpose N or quit and press Enter");
     stream::start(endpoint, player, |_| {
         if controls.failed.load(Ordering::Acquire) {
-            return Err("Live render failed or buffer exceeded 8192 frames. Main stopped.".into());
+            return Err("Live render failed or callback exceeded the prepared size. Try a larger --frames value.".into());
         }
         inputs.poll()?;
+        if !processes.is_empty() {
+            let mut active = false;
+            for process in &mut processes {
+                active |= process.active();
+            }
+            if !active {
+                return Err("All plugin workers stopped. Main stays silent.".into());
+            }
+        }
         Ok(controls.quit.load(Ordering::Acquire))
     })
 }
 
-struct Instrument {
+struct Keyboard {
     reader: Reader,
     connection: Connection,
-    synth: Synth,
+    remaining: usize,
+}
+
+enum Sound {
+    Sine(Box<Synth>),
+    Plugin(Box<Remote>),
+}
+
+struct Instrument {
+    input: usize,
+    sound: Sound,
+    gain: f32,
+    velocity: Velocity,
     samples: Vec<[f32; 2]>,
     ticket: Option<Ticket>,
-    remaining: usize,
+}
+
+impl Instrument {
+    fn new(input: usize, sound: Sound, velocity: Velocity, gain: f32) -> Self {
+        Self {
+            input,
+            sound,
+            velocity,
+            gain,
+            samples: vec![[0.0; 2]; MAX_FRAMES],
+            ticket: None,
+        }
+    }
 }
 
 struct Player {
     rate: u32,
     controls: Arc<Controls>,
     engine: Engine,
+    keyboards: Vec<Keyboard>,
+    max_frames: usize,
     instruments: Vec<Instrument>,
     events: Vec<Timed>,
     main: Vec<[f32; 2]>,
@@ -93,25 +162,63 @@ struct Player {
 
 impl Player {
     fn new(rate: u32, readers: Vec<Reader>, controls: Arc<Controls>) -> Result<Self, String> {
-        let count = readers.len();
-        let layers = (0..count)
-            .flat_map(|input| {
-                (1..=16).map(move |channel| Layer::new(Source { input, channel }, input))
+        let instruments = (0..readers.len())
+            .map(|input| {
+                Instrument::new(
+                    input,
+                    Sound::Sine(Box::new(Synth::new(rate))),
+                    Velocity::default(),
+                    1.0,
+                )
             })
             .collect();
-        let mut engine = Engine::new(count, count, vec![Scene { layers }], Limits::default())?;
-        let mut instruments = Vec::with_capacity(count);
+        Self::prepare(rate, readers, controls, instruments, MAX_FRAMES)
+    }
+
+    fn prepare(
+        rate: u32,
+        readers: Vec<Reader>,
+        controls: Arc<Controls>,
+        instruments: Vec<Instrument>,
+        max_frames: usize,
+    ) -> Result<Self, String> {
+        let count = readers.len();
+        let mut layers = Vec::new();
+        for (index, instrument) in instruments.iter().enumerate() {
+            for channel in 1..=16 {
+                let mut layer = Layer::new(
+                    Source {
+                        input: instrument.input,
+                        channel,
+                    },
+                    index,
+                );
+                layer.velocity = instrument.velocity.clone();
+                layers.push(layer);
+            }
+        }
+        let mut engine = Engine::new(
+            count,
+            instruments.len(),
+            vec![Scene { layers }],
+            Limits::default(),
+        )?;
+        for (index, instrument) in instruments.iter().enumerate() {
+            if !engine.set_gain(index, instrument.gain) {
+                return Err("Invalid instrument level.".into());
+            }
+        }
+        let mut keyboards = Vec::with_capacity(count);
         for (input, reader) in readers.into_iter().enumerate() {
-            instruments.push(Instrument {
+            keyboards.push(Keyboard {
                 reader,
                 connection: engine.connect(input).ok_or("Cannot assign keyboard")?,
-                synth: Synth::new(rate),
-                samples: vec![[0.0; 2]; MAX_FRAMES],
-                ticket: None,
                 remaining: 0,
             });
         }
         Ok(Self {
+            keyboards,
+            max_frames,
             rate,
             controls,
             engine,
@@ -129,7 +236,9 @@ impl Player {
             self.engine.panic();
             self.discard_through = Some(now);
             for instrument in &mut self.instruments {
-                instrument.synth.reset();
+                if let Sound::Sine(synth) = &mut instrument.sound {
+                    synth.reset();
+                }
             }
         }
         let shift = self.controls.transpose.load(Ordering::Acquire);
@@ -139,25 +248,25 @@ impl Player {
                 command: Command::Transpose(shift),
             });
         }
-        for instrument in &mut self.instruments {
-            instrument.remaining = 0;
-            if !self.engine.is_connected(instrument.connection) {
+        for keyboard in &mut self.keyboards {
+            keyboard.remaining = 0;
+            if !self.engine.is_connected(keyboard.connection) {
                 continue;
             }
-            if instrument.reader.lost() {
+            if keyboard.reader.lost() {
                 self.events.push(Timed {
                     sample: start,
-                    command: Command::Disconnect(instrument.connection),
+                    command: Command::Disconnect(keyboard.connection),
                 });
             } else {
                 // Snapshot the work budget even if the producer keeps writing.
-                instrument.remaining = instrument.reader.queue.slots();
+                keyboard.remaining = keyboard.reader.queue.slots();
             }
         }
         // Earliest arrival first. min_by_key prefers the first input on ties.
         // Preserve spacing within the last block and play older events immediately.
         while let Some(input) = self
-            .instruments
+            .keyboards
             .iter_mut()
             .filter(|i| i.remaining > 0 && i.reader.queue.peek().is_ok_and(|e| e.at <= now))
             .min_by_key(|i| i.reader.queue.peek().unwrap().at)
@@ -185,17 +294,37 @@ impl Player {
         self.collect(now, frames);
         self.engine.process(frames as u32, &self.events)?;
         for (index, instrument) in self.instruments.iter_mut().enumerate() {
-            instrument.ticket = self.engine.ticket(index);
-            if !self.engine.is_connected(instrument.connection) || instrument.ticket.is_none() {
-                // Never let lost keys or a full event queue leave a voice sounding.
-                instrument.reader.stop();
-                instrument.synth.reset();
-                instrument.samples[..frames].fill([0.0; 2]);
-            } else {
-                instrument
-                    .synth
-                    .render(self.engine.events(index), &mut instrument.samples[..frames]);
+            let keyboard = &self.keyboards[instrument.input];
+            let connected = self.engine.is_connected(keyboard.connection);
+            if !connected {
+                keyboard.reader.stop();
             }
+            let ticket = self.engine.ticket(index);
+            let samples = &mut instrument.samples[..frames];
+            let events = self.engine.events(index);
+            let ready = match (&mut instrument.sound, ticket) {
+                (Sound::Sine(synth), Some(_)) if connected => {
+                    synth.render(events, samples);
+                    true
+                }
+                (Sound::Plugin(remote), Some(t)) if connected => remote.render(t, events, samples),
+                (Sound::Plugin(remote), _) => {
+                    remote.stop();
+                    false
+                }
+                (Sound::Sine(synth), _) => {
+                    synth.reset();
+                    false
+                }
+            };
+            instrument.ticket = if ready {
+                ticket
+            } else {
+                if ticket.is_some() {
+                    self.engine.stop(index);
+                }
+                None
+            };
         }
         let blocks = self.instruments.iter().filter_map(|i| {
             Some(AudioBlock {
@@ -215,7 +344,7 @@ impl Render for Player {
         if data.is_empty() {
             return;
         }
-        if frames > MAX_FRAMES
+        if frames > self.max_frames
             || !data.len().is_multiple_of(2)
             || self.controls.failed.load(Ordering::Acquire)
             || self.block(now, frames).is_err()

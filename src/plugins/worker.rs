@@ -7,6 +7,10 @@ use std::time::{Duration, Instant};
 use std::{env, io, sync::mpsc, thread};
 
 pub fn request(path: &Path, message: Request, timeout: Duration) -> Result<Reply, String> {
+    run(command(path)?, message, timeout)
+}
+
+pub(super) fn command(path: &Path) -> Result<Command, String> {
     let worker = env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name(format!("rindra-worker{}", env::consts::EXE_SUFFIX));
@@ -18,7 +22,7 @@ pub fn request(path: &Path, message: Request, timeout: Duration) -> Result<Reply
     }
     let mut command = Command::new(worker);
     command.arg(path);
-    run(command, message, timeout)
+    Ok(command)
 }
 
 fn run(mut command: Command, message: Request, timeout: Duration) -> Result<Reply, String> {

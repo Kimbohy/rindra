@@ -16,7 +16,11 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("  rindra scan [PATH ...]             Find native VST3 classes in isolated workers");
             println!("  cargo run --example first_session   Trace two simulated keyboards");
             #[cfg(all(feature = "audio", feature = "midi"))]
-            println!("  rindra play <OUTPUT> <INPUT> [INPUT ...] [--frames N]   Play the sine instrument");
+            {
+                println!("  rindra play OUTPUT INPUT [INPUT ...] [--frames N] [--vst3 BUNDLE ...]");
+                println!("      With no plugins, play the sine instrument. Repeat --vst3 for layers.");
+                println!("      Per layer · --class ID  --input N  --gain DB  --velocity MIN MAX");
+            }
             #[cfg(feature = "midi")]
             {
                 println!("  rindra inputs                      List MIDI inputs");

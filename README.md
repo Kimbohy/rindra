@@ -2,7 +2,7 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Playable command-line preview.** Use one or more MIDI keyboards to play a small built-in sine instrument through a selected stereo output. Debian uses ALSA and PipeWire. Windows WinMM and WASAPI have passed a compile check. Native VST3 discovery and offline rendering work in separate workers. Live VST3 playback, physical keyboard checks, Windows execution and the graphical interface are still ahead.
+**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards through a selected stereo output. Each plugin instance runs in its own worker. Debian uses ALSA and PipeWire. The Windows 11 target has passed a compile check. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
 
 ## Find native VST3 plugins
 
@@ -36,15 +36,39 @@ See the [Debian plugin results and crash test](design/vst3-baseline.md) for the 
 Build with both features after setting up the [native dependencies](design/build-and-release.md#native-setup-when-needed). On Windows use `target\release\rindra.exe` in PowerShell.
 
 ```sh
-cargo build --locked --release --features audio,midi
+cargo build --locked --workspace --release --all-features
 ./target/release/rindra inputs
 ./target/release/rindra outputs
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --frames 128
 ```
 
-Replace the quoted IDs with the ones from the lists. Start at low volume. For two keyboards, put both input IDs after the output ID. Omit `--frames 128` to use the device default. Each input gets a separate 32-voice sine instrument with velocity and channel-specific sustain. Play the same note on both keyboards and release just one to hear the other continue.
+Replace the quoted IDs with the ones from the lists. Start at low volume. For two keyboards, put both input IDs after the output ID. Without a plugin each input gets a separate 32-voice sine instrument with velocity and channel-specific sustain. Omit `--frames` in sine mode for the device default. Play the same note on both keyboards and release just one to hear the other continue.
 
-During playback type a command and press Enter.
+### Play one or more VST3 instruments
+
+Use the complete paths from `scan`. Start with one instrument or layer two sounds on the same keyboard. In this example the second sound joins when the velocity reaches 80.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --vst3 '/path/to/Piano.vst3'
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --frames 128 \
+  --vst3 '/path/to/Piano.vst3' --gain -12 \
+  --vst3 '/path/to/Strings.vst3' --gain -18 --velocity 80 127
+```
+
+Each `--vst3` starts a new layer with its own settings. Up to 16 instances can be requested. The practical limit depends on available CPU, memory and the plugins. Use native builds for the current OS.
+
+| Layer option | Meaning | Default |
+|---|---|---|
+| `--input N` | Number the input IDs in command order starting at 1. Assign every listed keyboard to at least one layer. | 1 |
+| `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
+| `--gain DB` | Level from −60 to 0 dB | −18 dB |
+| `--velocity MIN MAX` | Inclusive attack range from 1 to 127 | 1 to 127 |
+
+VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. Main uses the first pair of the first active output bus or duplicates a mono output. Unavailable layers are reported and skipped. If all fail, playback stops. Restart the command to retry a failed layer.
+
+### During playback
+
+Type a command and press Enter.
 
 | Command | Result |
 |---|---|
@@ -52,7 +76,7 @@ During playback type a command and press Enter.
 | `panic` or `p` | Clear sounding notes, pedals and pending attacks on the next render block. |
 | `quit` or `q` | Stop playback. Closing standard input also ends the session. |
 
-The preview supports stereo callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. The sine instrument is for checking the signal path. It does not load VSTs.
+The preview supports stereo callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. VST3 processing adds a fixed delay of `--frames` samples (2.67 ms at 48 kHz and 128 frames). Plugin-reported latency is displayed separately and is currently uncompensated. A larger callback than the prepared size stops playback. Try increasing `--frames` if a device needs larger buffers or a worker repeatedly misses its deadline. Panic resets VST3 instances to their default sounds. A slow reload can leave a layer muted.
 
 Without a physical keyboard on Debian, run `./scripts/check-pipewire.sh --play` after the combined release build. The [two-keyboard test](design/pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) records a virtual output and checks the notes, velocity and silence automatically.
 

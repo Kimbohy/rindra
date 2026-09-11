@@ -18,7 +18,7 @@ impl Options {
                 "--tone" if !options.tone => options.tone = true,
                 "--frames" if options.frames.is_none() => {
                     options.frames = Some(match args.next().and_then(|n| n.parse().ok()) {
-                        Some(n @ 1..=8192) => n,
+                        Some(n) if (1..=rindra_transport::MAX_FRAMES as u32).contains(&n) => n,
                         _ => return Err("Expected --frames followed by 1 to 8192 frames.".into()),
                     });
                 }

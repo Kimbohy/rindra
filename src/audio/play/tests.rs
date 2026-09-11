@@ -53,7 +53,7 @@ fn same_note_pedal_and_removal_are_independent_per_keyboard() {
     b.capture(at, &[0x90, 69, 127]);
     player.render(&mut out, now);
     assert!((peak(&out) - 0.05).abs() < 0.0001);
-    player.instruments[0].reader.stop();
+    player.keyboards[0].reader.stop();
     player.render(&mut out, now);
     assert!((peak(&out) - 0.025).abs() < 0.0001);
     b.capture(at, &[0x90, 69, 0]);
@@ -135,7 +135,7 @@ fn full_input_cannot_replay_old_audio_or_drop_another_keyboard() {
     player.render(&mut out, now);
     assert!((peak(&out) - 0.025).abs() < 0.0001);
     assert_eq!(player.engine.held_presses(), 1);
-    assert!(!player.engine.is_connected(player.instruments[0].connection));
+    assert!(!player.engine.is_connected(player.keyboards[0].connection));
 }
 
 /// The script provisions and records the isolated stereo sink. Keep this
@@ -197,4 +197,39 @@ fn private_keyboard_performance() {
         println!("{}", line.unwrap());
     }
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn stalled_layer_cannot_stop_or_retime_a_healthy_layer_on_the_same_input() {
+    let (mut source, reader) = midi::pipe();
+    let (live, mut worker) = crate::plugins::live::simulated(8);
+    let (stalled, _unresponsive) = crate::plugins::live::simulated(8);
+    let instruments = vec![live, stalled]
+        .into_iter()
+        .map(|r| Instrument::new(0, Sound::Plugin(Box::new(r)), Velocity::default(), 0.5))
+        .collect();
+    let mut player = Player::prepare(48000, vec![reader], Arc::default(), instruments, 8).unwrap();
+    let now = Instant::now();
+    let mut output = [0.0; 16];
+    for index in 0..20 {
+        if index == 1 || index == 13 {
+            source.capture(now, &[0x90, 60, 100]);
+        } else if index == 11 {
+            source.capture(now, &[0x80, 60, 0]);
+        }
+        player.render(&mut output, now);
+        let expected = index as f32 / 200.0;
+        assert!(output.iter().all(|s| (*s - expected).abs() < 1e-6));
+        worker
+            .step(|ticket, events, buffer| {
+                assert_eq!(ticket.start, index * 8);
+                assert_eq!(events.len(), usize::from(matches!(index, 1 | 11 | 13)));
+                buffer.fill([(index + 1) as f32 / 100.0; 2]);
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert!(player.engine.is_connected(player.keyboards[0].connection));
+    assert_eq!(player.engine.skipped_layers().count(), 16);
+    assert!(!player.controls.failed.load(Ordering::Acquire));
 }

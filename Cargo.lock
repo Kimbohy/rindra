@@ -1031,6 +1031,7 @@ dependencies = [
  "midir",
  "rindra-core",
  "rindra-protocol",
+ "rindra-transport",
  "rtrb 0.4.1",
 ]
 

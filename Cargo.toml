@@ -16,10 +16,11 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-audio = ["dep:cpal"]
+audio = ["dep:cpal", "dep:rindra-transport"]
 midi = ["dep:midir", "dep:rtrb", "dep:rindra-core"]
 
 [dependencies]
+rindra-transport = { path = "crates/rindra-transport", optional = true }
 rindra-protocol = { path = "crates/rindra-protocol" }
 rindra-core = { path = "crates/rindra-core", optional = true }
 midir = { version = "=0.11.2", optional = true }

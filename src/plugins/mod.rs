@@ -1,4 +1,6 @@
 //! The application walks directories. Only the sibling worker opens modules.
+#[cfg(all(feature = "audio", feature = "midi"))]
+pub mod live;
 mod worker;
 
 use rindra_protocol::{self as wire, Class, Reply, Request};
