@@ -8,13 +8,14 @@ Use one Rust workspace for both platforms. Keep the musical rules testable with 
 
 ## Start with a small workspace
 
-The workspace includes the [application](../src/main.rs), [rindra-core](../crates/rindra-core/src/lib.rs), [rindra-protocol](../crates/rindra-protocol/src/lib.rs) and [rindra-worker](../crates/rindra-worker/src/main.rs). The [native worker](vst3-baseline.md) handles discovery and offline processing. The current [live mixer](../crates/rindra-core/src/worker.rs) still uses in-memory buffers.
+The workspace includes the [application](../src/main.rs), [rindra-core](../crates/rindra-core/src/lib.rs), [rindra-protocol](../crates/rindra-protocol/src/lib.rs) and [rindra-worker](../crates/rindra-worker/src/main.rs). The native worker handles [discovery and offline processing](vst3-baseline.md) and [live playback](live-vst3.md). The [transport](../crates/rindra-transport/src/lib.rs) connects the mixer to each worker.
 
 | Package | Responsibilities | Boundaries |
 |---|---|---|
 | `rindra-core` | Project and layer identities, scene preparation, MIDI routing, press and pedal ownership, mixer math, offline tests. | Plain Rust data. No window handles, hardware identities, plugin objects or file access. Prepare editable state away from rendering. |
 | `rindra-protocol` | Versioned messages, instance and generation IDs, timed events, audio buffer descriptions, errors and worker health. | Shared by the engine and worker. Define explicit sizes, units and bounds. Keep pointers and Rust object layouts private to each process. |
 | `rindra` | The main executable. Separate modules for the UI, session control, storage, device adapters, worker supervision and audio callback. | Compose the core and protocol here. Device, mixer, display and storage implementations can be replaced independently. |
+| `rindra-transport` | Shared stereo audio and timed MIDI, one bounded queue per worker. | Platform mappings and wakeups live here. Only the worker waits. |
 | `rindra-worker` | One hosted instrument and its native editor per worker process. Run the same executable in a short-lived scan mode for discovery. | Depends on the protocol and its plugin adapter. Keep all plugin code outside the main process. |
 
 A layer routes notes to an instance. Two scenes can reuse one prepared piano. That piano renders once per interval, even if two mixes need it. Two independently editable presets need two instances. Verify the actual [bridge process sharing](audio-engine.md#what-the-player-would-hear) before describing bridged sounds as separately protected.

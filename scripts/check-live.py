@@ -1,0 +1,35 @@
+"""Check the recorded Nekobi fault sequence in the private PipeWire test."""
+from array import array
+from itertools import groupby
+from math import isfinite
+from pathlib import Path
+import sys
+
+stereo = array("f", Path(sys.argv[1]).read_bytes())
+left = stereo[::2]
+if not left or left != stereo[1::2] or not all(isfinite(v) and abs(v) < 0.25 for v in left):
+    sys.exit("Expected finite unclipped dual mono")
+
+# Measure relative to the first audible attack. Startup and Rust test build
+# time vary. An incorrectly admitted soft attack shifts all later checks.
+start = next((i for i, x in enumerate(left) if abs(x) > 1e-5), None)
+if start is None or len(left) < start + 2 * 48000:
+    sys.exit("Missing or short performance")
+
+
+def section(begin_ms, end_ms):
+    return left[start + begin_ms * 48:start + end_ms * 48]
+
+
+# One instrument, all three, one frozen, then one killed. A missing worker
+# interval at 128 frames is long enough to detect even inside a loud note.
+longest = max((len(list(run)) for quiet, run in groupby(
+    section(50, 1200), lambda x: abs(x) < 1e-7) if quiet), default=0)
+if longest >= 128:
+    sys.exit(f"Gap in the surviving note: {longest} silent frames")
+peaks = [max(map(abs, section(t, t + 180))) for t in [60, 360, 660, 960]]
+if min(peaks) < 0.001 or not peaks[1] > peaks[2] > peaks[3] or peaks[1] < 1.25 * peaks[0]:
+    sys.exit(f"Unexpected levels as workers stopped: {peaks}")
+if any(section(1320, 1500)) or max(map(abs, section(1610, 1800))) < 0.001:
+    sys.exit("Panic did not silence the rack or the next attack failed")
+print(f"PASS layered VST3 playback, stall, exit, Panic and fresh attack · longest silence during hold {longest} frames")

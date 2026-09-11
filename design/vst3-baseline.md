@@ -42,4 +42,4 @@ Follow the [workspace build instructions](../README.md#find-native-vst3-plugins)
 
 The script makes a temporary copy of a trusted single-class test bundle and builds two small test modules. One aborts during factory lookup and the other sleeps for a minute. Rindra reported the abort, terminated the stalled worker after ten seconds, listed the third bundle and successfully probed its specific class ID. The mixed scan intentionally exits with a failure status.
 
-The Windows x64 MSVC workspace passed `cargo check`. Windows execution and live audio from a persistent worker remain pending. The next test should keep a healthy instrument audible while another worker stalls or exits during playback.
+The Windows x64 MSVC workspace passed `cargo check`. Windows execution remains pending. The subsequent [live worker test](live-vst3.md) kept a healthy instrument playing during a stall and a separate exit.

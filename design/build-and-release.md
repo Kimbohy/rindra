@@ -2,7 +2,7 @@
 
 [Technology decisions](implementation-baseline.md) · [First engine tests](engine-tests.md) · [Windows workflow](platforms.md) · [Run sheet](test-run.md)
 
-**Implementation update · 21 December 2026.** The workspace, [engine tests](engine-tests.md), [PipeWire and MIDI checks](pipewire-baseline.md) and [first native VST3 tests](vst3-baseline.md) are complete. The environment observations below describe the earlier preflight. Windows execution, live plugin playback, CI and release are pending.
+**Implementation update · 21 December 2026.** The workspace, [engine tests](engine-tests.md), [PipeWire and MIDI checks](pipewire-baseline.md) and [first native VST3 tests](vst3-baseline.md) are complete. The environment observations below describe the earlier preflight. [Live playback](live-vst3.md) has run on Debian with virtual devices. Windows execution, CI and release are pending.
 
 ## What is available
 

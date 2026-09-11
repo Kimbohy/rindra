@@ -10,8 +10,8 @@ if [[ ${1:-} != --isolated ]]; then
     exec dbus-run-session -- bash "$0" --isolated "$@"
 fi
 shift
-if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play ) ]]; then
-    echo "Usage: $0 [--play]" >&2
+if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play && $1 != --vst3 ) ]]; then
+    echo "Usage: $0 [--play|--vst3]" >&2
     exit 1
 fi
 binary=./target/release/rindra
@@ -96,6 +96,16 @@ if [[ ${1:-} == --play ]]; then
         --features audio,midi private_keyboard_performance -- --ignored --nocapture
     finish_recording
     python3 scripts/check-keyboard.py "$tmp/keyboard.f32"
+fi
+
+if [[ ${1:-} == --vst3 ]]; then
+    export RINDRA_TEST_SYNTH="${RINDRA_TEST_SYNTH:-/usr/lib/vst3/Nekobi.vst3}"
+    test -e "$RINDRA_TEST_SYNTH" || { echo "Set RINDRA_TEST_SYNTH to an absolute synth bundle path." >&2; exit 1; }
+    record live
+    RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
+        --features audio,midi private_vst3_performance -- --ignored --nocapture
+    finish_recording
+    python3 scripts/check-live.py "$tmp/live.f32"
 fi
 
 create_sink rindra-spare

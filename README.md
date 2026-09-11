@@ -66,6 +66,8 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 
 VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. Main uses the first pair of the first active output bus or duplicates a mono output. Unavailable layers are reported and skipped. If all fail, playback stops. Restart the command to retry a failed layer.
 
+See the [three-instrument test](design/live-vst3.md) for a reproducible Linux setup using virtual MIDI and audio, including simulated worker failures.
+
 ### During playback
 
 Type a command and press Enter.
