@@ -54,8 +54,8 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     if !options.layers.is_empty() {
         let delay = options.frames.unwrap();
         println!("VST3 worker delay · {delay} frames at {rate} Hz");
-        for spec in options.layers {
-            match Process::load(spec.path, spec.class, layers.len(), rate, delay) {
+        for mut spec in options.layers {
+            match Process::load(&mut spec.plugin, layers.len(), rate, delay) {
                 Ok((process, remote)) => {
                     println!("  Input {} · {} dB", spec.input + 1, spec.gain_db);
                     processes.push(process);
@@ -66,7 +66,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                         10.0f32.powf(spec.gain_db / 20.0),
                     ));
                 }
-                Err(e) => eprintln!("Skipped {} · {e}", spec.path.display()),
+                Err(e) => eprintln!("Skipped {} · {e}", spec.plugin.path.display()),
             }
         }
         if layers.is_empty() {

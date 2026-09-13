@@ -50,8 +50,9 @@ fn main() -> io::Result<()> {
             rate,
             frames,
             instrument,
+            patch,
         } => {
-            return live::run(&path, &id, &address, rate, frames, instrument);
+            return live::run(&path, &id, &address, rate, frames, instrument, patch);
         }
         Request::Scan => classes(&path).map(Reply::Classes),
         Request::Probe { id } => probe::render(&path, &id)

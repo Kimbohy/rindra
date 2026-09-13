@@ -1,7 +1,7 @@
 //! The plugin stays on the worker's main thread. A separate pipe reader
 //! observes shutdown even if the application closes without sending a command.
 use rindra_core::{Message, Output};
-use rindra_protocol::{self as wire, Reply};
+use rindra_protocol::{self as wire, Capture, Patch, Reply};
 use rindra_transport::{MAX_FRAMES, Worker};
 use std::io::{self, Read};
 use std::path::Path;
@@ -25,7 +25,14 @@ struct Instrument {
 }
 
 impl Instrument {
-    fn load(path: &Path, id: &str, rate: u32, frames: u32) -> Result<Self> {
+    fn load(
+        path: &Path,
+        id: &str,
+        rate: u32,
+        frames: u32,
+        patch: &Patch,
+        state: Option<&[u8]>,
+    ) -> Result<Self> {
         if !wire::valid_id(id)
             || !(8000..=384000).contains(&rate)
             || !(1..=MAX_FRAMES).contains(&(frames as usize))
@@ -40,6 +47,14 @@ impl Instrument {
         let info = plugin.info();
         if !info.uid.eq_ignore_ascii_case(id) || !info.has_midi_input {
             return Err("The selected class is missing or has no MIDI input.".into());
+        }
+        if let Some(bytes) = state {
+            plugin.load_state(bytes)?;
+        } else if let Patch::Preset(file) = patch {
+            if std::fs::metadata(file)?.len() > wire::MAX_STATE as u64 {
+                return Err("Preset exceeds 16 MiB.".into());
+            }
+            plugin.load_vstpreset(file)?;
         }
         let layout = plugin.audio_bus_layout()?;
         crate::probe::channel_count(&layout.inputs)?;
@@ -136,15 +151,39 @@ pub fn run(
     rate: u32,
     frames: u32,
     instrument: u32,
+    patch: Patch,
 ) -> io::Result<()> {
+    let mut state = if patch == Patch::Restore {
+        Some(wire::receive_state(io::stdin().lock())?)
+    } else {
+        None
+    };
     let setup = || -> Result<_> {
         let ring = Worker::open(address)?;
-        Ok((ring, Instrument::load(path, id, rate, frames)?))
+        Ok((
+            ring,
+            Instrument::load(path, id, rate, frames, &patch, state.as_deref())?,
+        ))
     };
     let (mut ring, mut synth) = match setup() {
         Ok(pair) => pair,
         Err(e) => return wire::send(io::stdout().lock(), &Reply::Failed(e.to_string())),
     };
+    // The preview has no live patch editor. Freeze the configured patch
+    // before accepting MIDI so a saved rack never includes a held pedal.
+    let capture = if state.is_some() {
+        Capture::Restored
+    } else {
+        match synth.plugin.save_state() {
+            Ok(bytes) if (1..=wire::MAX_STATE).contains(&bytes.len()) => {
+                state = Some(bytes);
+                Capture::Saved
+            }
+            Ok(_) => Capture::Unavailable("Empty or oversized state".into()),
+            Err(e) => Capture::Unavailable(e.to_string()),
+        }
+    };
+    let send_bytes = capture == Capture::Saved;
     let closed = Arc::new(AtomicBool::new(false));
     let done = closed.clone();
     std::thread::Builder::new()
@@ -160,33 +199,41 @@ pub fn run(
             channels: synth.buffers.outputs[synth.main].channels.len() as u32,
             latency_samples: synth.plugin.latency_samples(),
             pedal: synth.pedal,
+            capture,
         },
     )?;
-    let mut generation = 0;
-    let mut next = 0;
+    if send_bytes {
+        wire::send_state(io::stdout().lock(), state.as_ref().unwrap())?;
+    }
+    // A replacement joins an existing timeline with a new generation.
+    let mut generation = None;
+    let mut next = None;
     while !closed.load(Ordering::Acquire) {
         ring.step(|ticket, events, output| {
             if ticket.instrument != instrument as usize
                 || ticket.frames > frames
-                || ticket.start != next
-                || ticket.generation < generation
+                || next.is_some_and(|start| start != ticket.start)
+                || generation.is_some_and(|g| ticket.generation < g)
             {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            next = next
-                .checked_add(u64::from(ticket.frames))
-                .ok_or(io::ErrorKind::InvalidData)?;
-            if ticket.generation != generation {
+            next = Some(
+                ticket
+                    .start
+                    .checked_add(u64::from(ticket.frames))
+                    .ok_or(io::ErrorKind::InvalidData)?,
+            );
+            if generation.is_some_and(|g| g != ticket.generation) {
                 // Panic replaces all voice and pedal state, including plugins
                 // that ignore All Notes Off. Old audio is rejected by the host.
                 synth
                     .plugin
                     .stop_processing()
                     .map_err(|e| io::Error::other(e.to_string()))?;
-                synth = Instrument::load(path, id, rate, frames)
+                synth = Instrument::load(path, id, rate, frames, &patch, state.as_deref())
                     .map_err(|e| io::Error::other(e.to_string()))?;
-                generation = ticket.generation;
             }
+            generation = Some(ticket.generation);
             synth
                 .render(events, output)
                 .map_err(|e| io::Error::other(e.to_string()))

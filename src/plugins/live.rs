@@ -2,10 +2,10 @@
 //! and two atomic counters cross into the device callback.
 use super::{bundle, choose, inspect, text, worker};
 use rindra_core::{Output, Ticket};
-use rindra_protocol::{self as wire, Reply, Request};
+use rindra_protocol::{self as wire, Capture, Class, Patch, Reply, Request};
 use rindra_transport::{Fault, Host};
 use std::io;
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::{
     Arc,
@@ -67,6 +67,21 @@ impl Remote {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub class: Class,
+    pub bytes: Arc<[u8]>,
+    pub captured_at: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct Plugin {
+    pub path: PathBuf,
+    pub class: Option<String>,
+    pub preset: Option<PathBuf>,
+    pub snapshot: Option<Snapshot>,
+}
+
 pub struct Process {
     child: Child,
     health: Arc<Health>,
@@ -76,18 +91,33 @@ pub struct Process {
 
 impl Process {
     pub fn load(
-        path: &Path,
-        class: Option<&str>,
+        plugin: &mut Plugin,
         instrument: usize,
         rate: u32,
         frames: u32,
     ) -> Result<(Self, Remote), String> {
+        let path = &plugin.path;
         if !bundle(path) {
             return Err("Select a native .vst3 bundle.".into());
         }
         let path = path.canonicalize().map_err(|e| e.to_string())?;
         let classes = inspect(&path).map_err(|e| text(&e))?;
-        let selected = choose(&classes, class)?;
+        let saved = plugin.snapshot.clone();
+        let id = saved
+            .as_ref()
+            .map(|s| s.class.id.as_str())
+            .or(plugin.class.as_deref());
+        let selected = choose(&classes, id)?;
+        let patch = if let Some(state) = &saved {
+            if selected.vendor != state.class.vendor || selected.version != state.class.version {
+                return Err("Plugin vendor or version differs from the captured patch.".into());
+            }
+            Patch::Restore
+        } else if let Some(file) = &plugin.preset {
+            Patch::Preset(file.canonicalize().map_err(|e| e.to_string())?)
+        } else {
+            Patch::Default
+        };
         let (host, address) = Host::create(frames).map_err(|e| e.to_string())?;
         let health = Arc::new(Health::default());
         let mut child = worker::command(&path)?
@@ -109,29 +139,74 @@ impl Process {
             frames,
             address,
             instrument: instrument as u32,
+            patch,
         };
-        wire::send(process.child.stdin.as_mut().unwrap(), &request).map_err(|e| e.to_string())?;
+        // A hung worker might never consume a large state frame. Include
+        // both directions in the startup deadline and retain stdin for EOF.
+        let mut stdin = process.child.stdin.take().unwrap();
         let (tx, rx) = mpsc::sync_channel(1);
         thread::Builder::new()
             .name("Rindra startup".into())
             .spawn(move || {
-                let reply = wire::receive::<Reply>(&mut stdout);
-                let _ = tx.send(reply);
+                let exchange = || -> io::Result<_> {
+                    wire::send(&mut stdin, &request)?;
+                    if let Some(state) = saved {
+                        wire::send_state(&mut stdin, &state.bytes)?;
+                    }
+                    let reply = wire::receive::<Reply>(&mut stdout)?;
+                    let bytes = if matches!(
+                        reply,
+                        Reply::Ready {
+                            capture: Capture::Saved,
+                            ..
+                        }
+                    ) {
+                        Some(wire::receive_state(&mut stdout)?)
+                    } else {
+                        None
+                    };
+                    Ok((reply, bytes, stdin))
+                };
+                let _ = tx.send(exchange());
                 // Some plugins log to stdout after startup. Keep the pipe drained.
                 let _ = io::copy(&mut stdout, &mut io::sink());
             })
             .map_err(|e| e.to_string())?;
-        let response = rx
+        let (response, bytes, stdin) = rx
             .recv_timeout(Duration::from_secs(30))
             .map_err(|_| "Worker startup timed out.")?
             .map_err(|e| format!("Missing or invalid worker reply: {e}"))?;
+        process.child.stdin = Some(stdin);
         match response {
             Reply::Ready {
                 id,
                 channels,
                 latency_samples,
                 pedal,
+                capture,
             } if id == selected.id && channels > 0 => {
+                match (capture, bytes, &plugin.snapshot) {
+                    (Capture::Saved, Some(bytes), None) => {
+                        plugin.snapshot = Some(Snapshot {
+                            class: selected.clone(),
+                            bytes: bytes.into(),
+                            captured_at: std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs(),
+                        });
+                    }
+                    (Capture::Restored, None, Some(_)) => {}
+                    (Capture::Unavailable(reason), None, None) => {
+                        eprintln!(
+                            "{} · patch capture unavailable · {}",
+                            process.name,
+                            text(&reason)
+                        );
+                    }
+                    _ => return Err("Unexpected patch response.".into()),
+                }
+                plugin.class = Some(id);
                 println!(
                     "{} · worker {} · {} channels · reported latency {} samples · Ch 1 pedal mapping {}",
                     process.name,

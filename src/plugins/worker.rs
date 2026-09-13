@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn reports_a_crash_even_if_an_apparently_valid_reply_was_sent() {
         let result = child(
-            r#"cat >/dev/null; printf 'RIN\001\016\000\000\000{"Classes":[]}'; kill -KILL $$"#,
+            r#"cat >/dev/null; printf 'RIN\002\016\000\000\000{"Classes":[]}'; kill -KILL $$"#,
             2000,
         );
         assert!(result.unwrap_err().contains("exited unexpectedly"));
@@ -112,7 +112,7 @@ mod tests {
                 .contains("Invalid worker reply")
         );
         let reply = child(
-            r#"cat >/dev/null; printf 'RIN\001\016\000\000\000{"Classes":[]}'"#,
+            r#"cat >/dev/null; printf 'RIN\002\016\000\000\000{"Classes":[]}'"#,
             2000,
         )
         .unwrap();

@@ -4,8 +4,51 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 
-const HEADER: [u8; 4] = *b"RIN\x01";
+const HEADER: [u8; 4] = *b"RIN\x02";
 const MAX_BYTES: usize = 256 * 1024;
+
+/// Session bytes follow the JSON header in a separate length-prefixed frame.
+/// A preset path is supplied by the musician, never by a saved rack.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum Patch {
+    Default,
+    Preset(std::path::PathBuf),
+    Restore,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum Capture {
+    Saved,
+    Restored,
+    Unavailable(String),
+}
+
+pub const MAX_STATE: usize = 16 * 1024 * 1024;
+
+fn state_length(n: usize) -> io::Result<usize> {
+    if (1..=MAX_STATE).contains(&n) {
+        Ok(n)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid plugin state size",
+        ))
+    }
+}
+
+pub fn send_state(mut writer: impl Write, bytes: &[u8]) -> io::Result<()> {
+    writer.write_all(&(state_length(bytes.len())? as u32).to_le_bytes())?;
+    writer.write_all(bytes)?;
+    writer.flush()
+}
+
+pub fn receive_state(mut reader: impl Read) -> io::Result<Vec<u8>> {
+    let mut size = [0; 4];
+    reader.read_exact(&mut size)?;
+    let mut bytes = vec![0; state_length(u32::from_le_bytes(size) as usize)?];
+    reader.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum Request {
@@ -19,6 +62,7 @@ pub enum Request {
         rate: u32,
         frames: u32,
         instrument: u32,
+        patch: Patch,
     },
 }
 
@@ -63,6 +107,7 @@ pub enum Reply {
         latency_samples: u32,
         channels: u32,
         pedal: bool,
+        capture: Capture,
     },
     Failed(String),
 }
@@ -132,17 +177,28 @@ mod tests {
     #[test]
     fn rejects_bad_versions_invalid_json_short_and_oversized_frames() {
         for input in [
-            b"RIN\x02".as_slice(),
-            b"RIN\x01\0\0\0\0",
-            b"RIN\x01\xff\xff\xff\xff",
-            b"RIN\x01\x01\0\0\0?",
-            b"RIN\x01\x04\0\0\0ab",
+            b"RIN\x01".as_slice(),
+            b"RIN\x02\0\0\0\0",
+            b"RIN\x02\xff\xff\xff\xff",
+            b"RIN\x02\x01\0\0\0?",
+            b"RIN\x02\x04\0\0\0ab",
         ] {
             assert!(receive::<Request>(input).is_err());
         }
         let mut output = Vec::new();
         assert!(send(&mut output, &Reply::Failed("x".repeat(MAX_BYTES))).is_err());
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn binary_state_has_independent_limits_and_must_be_complete() {
+        let data = vec![255; MAX_BYTES + 1];
+        let mut bytes = Vec::new();
+        send_state(&mut bytes, &data).unwrap();
+        assert_eq!(receive_state(&bytes[..]).unwrap(), data);
+        assert!(receive_state(&bytes[..bytes.len() - 1]).is_err());
+        assert!(receive_state(&u32::MAX.to_le_bytes()[..]).is_err());
+        assert!(send_state(&mut bytes, &[]).is_err());
     }
 
     #[test]

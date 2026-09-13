@@ -1,15 +1,14 @@
+use crate::plugins::live::Plugin;
 use rindra_core::{Curve, Velocity};
-use std::path::Path;
 
 pub(super) struct Options<'a> {
     pub ids: &'a [String],
     pub frames: Option<u32>,
-    pub layers: Vec<Spec<'a>>,
+    pub layers: Vec<Spec>,
 }
 
-pub(super) struct Spec<'a> {
-    pub path: &'a Path,
-    pub class: Option<&'a str>,
+pub(super) struct Spec {
+    pub plugin: Plugin,
     pub input: usize,
     pub gain_db: f32,
     pub velocity: Velocity,
@@ -50,8 +49,10 @@ impl<'a> Options<'a> {
                     );
                 }
                 "--vst3" if layers.len() < 16 => layers.push(Spec {
-                    path: Path::new(value),
-                    class: None,
+                    plugin: Plugin {
+                        path: value.into(),
+                        ..Default::default()
+                    },
                     input: 0,
                     gain_db: -18.0,
                     velocity: Velocity::default(),
@@ -61,7 +62,12 @@ impl<'a> Options<'a> {
                         .last_mut()
                         .ok_or("Put layer options after --vst3 BUNDLE.vst3.")?;
                     match flag.as_str() {
-                        "--class" if spec.class.is_none() => spec.class = Some(value),
+                        "--class" if spec.plugin.class.is_none() => {
+                            spec.plugin.class = Some(value.clone())
+                        }
+                        "--preset" if spec.plugin.preset.is_none() => {
+                            spec.plugin.preset = Some(value.into())
+                        }
                         "--input" => {
                             spec.input = value
                                 .parse::<usize>()
@@ -119,7 +125,7 @@ mod tests {
 
     #[test]
     fn layer_options_apply_only_to_the_selected_instrument() {
-        let args = "a b --vst3 Piano.vst3 --gain -9 --velocity 50 127 --vst3 Bass.vst3 --input 2"
+        let args = "a b --vst3 Piano.vst3 --preset Grand.vstpreset --gain -9 --velocity 50 127 --vst3 Bass.vst3 --input 2"
             .split_whitespace()
             .map(str::to_owned)
             .collect::<Vec<_>>();
@@ -128,6 +134,11 @@ mod tests {
         let [piano, bass] = options.layers.as_slice() else {
             panic!()
         };
+        assert_eq!(
+            piano.plugin.preset.as_deref(),
+            Some(std::path::Path::new("Grand.vstpreset"))
+        );
+        assert!(bass.plugin.preset.is_none());
         assert_eq!((piano.input, piano.gain_db), (0, -9.0));
         assert_eq!((bass.input, bass.gain_db), (1, -18.0));
         assert_eq!(piano.velocity.map(49), None);
