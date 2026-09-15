@@ -244,3 +244,46 @@ pub fn run(
         .stop_processing()
         .map_err(|e| io::Error::other(e.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires RINDRA_TEST_SYNTH pointing to Nekobi"]
+    fn non_default_preset_survives_project_state_restore() -> Result<()> {
+        let path = std::path::PathBuf::from(std::env::var_os("RINDRA_TEST_SYNTH").unwrap())
+            .canonicalize()?;
+        let id = &crate::classes(&path)?[0].id;
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("Test patch.vstpreset");
+        let mut original = Instrument::load(&path, id, 48000, 128, &Patch::Default, None)?;
+        let param = original
+            .plugin
+            .get_parameters()?
+            .into_iter()
+            .find(|p| p.name.eq_ignore_ascii_case("volume"))
+            .ok_or("Expected Nekobi Volume")?;
+        let target = if param.value > 0.5 { 0.25 } else { 0.75 };
+        original.plugin.set_parameter(param.id, target)?;
+        original.render(&[], &mut [[0.0; 2]; 128])?;
+        original.plugin.save_vstpreset(&file)?;
+        original.plugin.stop_processing()?;
+        drop(original);
+        let mut imported =
+            Instrument::load(&path, id, 48000, 128, &Patch::Preset(file.clone()), None)?;
+        let state = imported.plugin.save_state()?;
+        imported.plugin.stop_processing()?;
+        drop(imported);
+        std::fs::remove_file(file)?;
+        let mut restored = Instrument::load(&path, id, 48000, 128, &Patch::Restore, Some(&state))?;
+        let value = restored.plugin.get_parameter(param.id)?;
+        println!(
+            "Volume · original {} · edited {target} · restored {value}",
+            param.value
+        );
+        assert!((value - target).abs() < 0.001);
+        restored.plugin.stop_processing()?;
+        Ok(())
+    }
+}

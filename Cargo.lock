@@ -1173,6 +1173,7 @@ dependencies = [
  "rindra-core",
  "rindra-protocol",
  "rindra-transport",
+ "tempfile",
  "vst3-host",
 ]
 
