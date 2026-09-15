@@ -278,3 +278,88 @@ pub(crate) fn simulated(delay: u32) -> (Remote, rindra_transport::Worker) {
         rindra_transport::Worker::open(&address).unwrap(),
     )
 }
+
+/// Resolve only against local search roots, never paths inside a rack.
+pub struct Catalog(Vec<(Class, PathBuf)>);
+
+impl Catalog {
+    pub fn scan(roots: &[PathBuf]) -> Self {
+        let roots = if roots.is_empty() {
+            super::defaults()
+                .into_iter()
+                .filter(|p| p.exists())
+                .collect()
+        } else {
+            roots.to_vec()
+        };
+        let mut entries = vec![];
+        let found = super::discover(roots);
+        for error in found.errors {
+            eprintln!("Plugin search · {}", text(&error));
+        }
+        for path in found.paths {
+            match inspect(&path) {
+                Ok(classes) => entries.extend(classes.into_iter().map(|c| (c, path.clone()))),
+                Err(e) => eprintln!("Skipped {} · {}", path.display(), text(&e)),
+            }
+        }
+        Self(entries)
+    }
+
+    pub fn resolve(&self, class: &Class) -> Result<PathBuf, String> {
+        let mut found = self.0.iter().filter(|(c, _)| {
+            c.id.eq_ignore_ascii_case(&class.id)
+                && c.vendor == class.vendor
+                && c.version == class.version
+        });
+        let Some((_, path)) = found.next() else {
+            return Err(format!(
+                "Missing {} {} · check --plugins and the installed version",
+                text(&class.name),
+                text(&class.version)
+            ));
+        };
+        if found.next().is_some() {
+            return Err(format!(
+                "Multiple matches for {} · narrow --plugins",
+                text(&class.name)
+            ));
+        }
+        Ok(path.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalog_requires_one_match_with_the_right_vendor_and_version() {
+        let class = Class {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            name: "Piano".into(),
+            vendor: "One".into(),
+            version: "1".into(),
+            categories: vec![],
+        };
+        let mut catalog = Catalog(vec![(class.clone(), "A.vst3".into())]);
+        assert!(
+            catalog
+                .resolve(&Class {
+                    vendor: "Two".into(),
+                    ..class.clone()
+                })
+                .is_err()
+        );
+        assert!(
+            catalog
+                .resolve(&Class {
+                    version: "2".into(),
+                    ..class.clone()
+                })
+                .is_err()
+        );
+        assert_eq!(catalog.resolve(&class).unwrap(), PathBuf::from("A.vst3"));
+        catalog.0.push((class.clone(), "B.vst3".into()));
+        assert!(catalog.resolve(&class).is_err());
+    }
+}

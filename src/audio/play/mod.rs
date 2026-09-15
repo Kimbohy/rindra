@@ -1,17 +1,19 @@
 //! Route each input to one or more independent instruments.
 mod options;
+mod rack;
 mod synth;
 
 use super::stream::{self, Render};
 use crate::midi::{self, Inputs, Reader};
-use crate::plugins::live::{Process, Remote};
+use crate::plugins::live::{Catalog, Process, Remote};
 use cpal::{FromSample, SizedSample};
 use rindra_core::Velocity;
 use rindra_core::{
     AudioBlock, Command, Connection, Engine, Layer, Limits, Scene, Source, Ticket, Timed,
 };
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI8, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 use synth::Synth;
 
@@ -25,19 +27,31 @@ struct Controls {
     failed: AtomicBool,
 }
 
+enum Action {
+    Save(PathBuf),
+}
+
 impl Controls {
-    fn listen(self: Arc<Self>) {
+    fn listen(self: Arc<Self>, actions: mpsc::SyncSender<Action>) {
         for line in std::io::stdin().lines() {
             let Ok(line) = line else { break };
             match line.trim() {
                 "quit" | "q" => break,
                 "panic" | "p" => self.panic.store(true, Ordering::Release),
+                cmd if cmd.starts_with("save ") => {
+                    if actions
+                        .try_send(Action::Save(cmd[5..].trim().into()))
+                        .is_err()
+                    {
+                        eprintln!("Busy. Try saving again.");
+                    }
+                }
                 cmd => match cmd
                     .strip_prefix("transpose ")
                     .and_then(|s| s.trim().parse().ok())
                 {
                     Some(shift @ -48..=48) => self.transpose.store(shift, Ordering::Release),
-                    _ => eprintln!("Use panic, transpose -48 to 48, or quit."),
+                    _ => eprintln!("Use panic, transpose -48 to 48, save FILE.rindra or quit."),
                 },
             }
         }
@@ -46,7 +60,7 @@ impl Controls {
 }
 
 pub fn play(id: &str, args: &[String]) -> Result<(), String> {
-    let options = options::Options::parse(args)?;
+    let mut options = options::Options::parse(args)?;
     let endpoint = stream::prepare(id, options.frames)?;
     let rate = endpoint.config.sample_rate;
     let mut processes = Vec::new();
@@ -54,22 +68,38 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     if !options.layers.is_empty() {
         let delay = options.frames.unwrap();
         println!("VST3 worker delay · {delay} frames at {rate} Hz");
-        for mut spec in options.layers {
-            match Process::load(&mut spec.plugin, layers.len(), rate, delay) {
+        let catalog = options
+            .layers
+            .iter()
+            .any(|s| s.plugin.snapshot.is_some())
+            .then(|| Catalog::scan(&options.roots));
+        for (index, spec) in options.layers.iter_mut().enumerate() {
+            let mut start = || {
+                if let (Some(catalog), Some(state)) = (&catalog, &spec.plugin.snapshot) {
+                    spec.plugin.path = catalog.resolve(&state.class)?;
+                }
+                Process::load(&mut spec.plugin, index, rate, delay)
+            };
+            let remote = match start() {
                 Ok((process, remote)) => {
                     println!("  Input {} · {} dB", spec.input + 1, spec.gain_db);
-                    processes.push(process);
-                    layers.push(Instrument::new(
-                        spec.input,
-                        Sound::Plugin(Box::new(remote)),
-                        spec.velocity,
-                        10.0f32.powf(spec.gain_db / 20.0),
-                    ));
+                    processes.push(Some(process));
+                    Some(Box::new(remote))
                 }
-                Err(e) => eprintln!("Skipped {} · {e}", spec.plugin.path.display()),
-            }
+                Err(e) => {
+                    eprintln!("Instrument {} offline · {e}", index + 1);
+                    processes.push(None);
+                    None
+                }
+            };
+            layers.push(Instrument::new(
+                spec.input,
+                Sound::Plugin(remote),
+                spec.mapping(),
+                10.0f32.powf(spec.gain_db / 20.0),
+            ));
         }
-        if layers.is_empty() {
+        if processes.iter().all(Option::is_none) {
             return Err("No VST3 instrument could start. Main stays silent.".into());
         }
     }
@@ -86,15 +116,17 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             options.frames.unwrap() as usize,
         )?
     };
+    let (actions, commands) = mpsc::sync_channel(8);
+    let mut writer = rack::Writer::default();
     let console = controls.clone();
     std::thread::Builder::new()
         .name("Rindra console".into())
-        .spawn(move || console.listen())
+        .spawn(move || console.listen(actions))
         .map_err(|e| e.to_string())?;
     let label = if processes.is_empty() {
         "Sine instrument"
     } else {
-        "VST3 instruments"
+        "VST3 instruments · save FILE.rindra"
     };
     println!("{label} · type panic, transpose N or quit and press Enter");
     stream::start(endpoint, player, |_| {
@@ -102,16 +134,22 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             return Err("Live render failed or callback exceeded the prepared size. Try a larger --frames value.".into());
         }
         inputs.poll()?;
+        let quit = controls.quit.load(Ordering::Acquire);
+        while let Ok(action) = commands.try_recv() {
+            match action {
+                Action::Save(path) => writer.start(path, &options.layers),
+            }
+        }
         if !processes.is_empty() {
             let mut active = false;
-            for process in &mut processes {
+            for process in processes.iter_mut().flatten() {
                 active |= process.active();
             }
             if !active {
                 return Err("All plugin workers stopped. Main stays silent.".into());
             }
         }
-        Ok(controls.quit.load(Ordering::Acquire))
+        Ok(quit)
     })
 }
 
@@ -123,7 +161,7 @@ struct Keyboard {
 
 enum Sound {
     Sine(Box<Synth>),
-    Plugin(Box<Remote>),
+    Plugin(Option<Box<Remote>>),
 }
 
 struct Instrument {
@@ -307,8 +345,11 @@ impl Player {
                     synth.render(events, samples);
                     true
                 }
-                (Sound::Plugin(remote), Some(t)) if connected => remote.render(t, events, samples),
-                (Sound::Plugin(remote), _) => {
+                (Sound::Plugin(Some(remote)), Some(t)) if connected => {
+                    remote.render(t, events, samples)
+                }
+                (Sound::Plugin(None), _) => false,
+                (Sound::Plugin(Some(remote)), _) => {
                     remote.stop();
                     false
                 }

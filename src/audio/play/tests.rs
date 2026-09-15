@@ -206,7 +206,14 @@ fn stalled_layer_cannot_stop_or_retime_a_healthy_layer_on_the_same_input() {
     let (stalled, _unresponsive) = crate::plugins::live::simulated(8);
     let instruments = vec![live, stalled]
         .into_iter()
-        .map(|r| Instrument::new(0, Sound::Plugin(Box::new(r)), Velocity::default(), 0.5))
+        .map(|r| {
+            Instrument::new(
+                0,
+                Sound::Plugin(Some(Box::new(r))),
+                Velocity::default(),
+                0.5,
+            )
+        })
         .collect();
     let mut player = Player::prepare(48000, vec![reader], Arc::default(), instruments, 8).unwrap();
     let now = Instant::now();

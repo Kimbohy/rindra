@@ -1,17 +1,29 @@
 use crate::plugins::live::Plugin;
 use rindra_core::{Curve, Velocity};
+use std::path::PathBuf;
 
 pub(super) struct Options<'a> {
     pub ids: &'a [String],
     pub frames: Option<u32>,
     pub layers: Vec<Spec>,
+    pub roots: Vec<PathBuf>,
 }
 
+#[derive(Clone)]
 pub(super) struct Spec {
     pub plugin: Plugin,
     pub input: usize,
     pub gain_db: f32,
-    pub velocity: Velocity,
+    pub velocity: [u8; 2],
+}
+
+impl Spec {
+    pub fn valid_range([min, max]: [u8; 2]) -> bool {
+        min > 0 && min <= max && max <= 127
+    }
+    pub fn mapping(&self) -> Velocity {
+        Velocity::new(self.velocity[0], self.velocity[1], None, Curve::Linear).unwrap()
+    }
 }
 
 impl<'a> Options<'a> {
@@ -31,6 +43,8 @@ impl<'a> Options<'a> {
                 "Choose distinct MIDI IDs from rindra inputs before the first option.".into(),
             );
         }
+        let mut rack = None;
+        let mut roots = vec![];
         let mut frames = None;
         let mut layers = Vec::new();
         while let Some((flag, tail)) = rest.split_first() {
@@ -48,14 +62,18 @@ impl<'a> Options<'a> {
                             .ok_or("Expected 1 to 8192 frames.")?,
                     );
                 }
-                "--vst3" if layers.len() < 16 => layers.push(Spec {
+                "--rack" if rack.is_none() && layers.is_empty() => {
+                    rack = Some(PathBuf::from(value))
+                }
+                "--plugins" => roots.push(PathBuf::from(value)),
+                "--vst3" if layers.len() < 16 && rack.is_none() => layers.push(Spec {
                     plugin: Plugin {
                         path: value.into(),
                         ..Default::default()
                     },
                     input: 0,
                     gain_db: -18.0,
-                    velocity: Velocity::default(),
+                    velocity: [1, 127],
                 }),
                 _ => {
                     let spec = layers
@@ -88,13 +106,12 @@ impl<'a> Options<'a> {
                                 return Err("Expected --velocity MIN MAX.".into());
                             };
                             rest = tail;
-                            spec.velocity = Velocity::new(
-                                value.parse().unwrap_or(0),
-                                max.parse().unwrap_or(0),
-                                None,
-                                Curve::Linear,
-                            )
-                            .ok_or("Expected an inclusive velocity range from 1 to 127.")?;
+                            spec.velocity = [value.parse().unwrap_or(0), max.parse().unwrap_or(0)];
+                            if !Spec::valid_range(spec.velocity) {
+                                return Err(
+                                    "Expected an inclusive velocity range from 1 to 127.".into()
+                                );
+                            }
                         }
                         _ => {
                             return Err(format!(
@@ -104,6 +121,18 @@ impl<'a> Options<'a> {
                     }
                 }
             }
+        }
+        if let Some(path) = rack {
+            layers = super::rack::load(&path)
+                .map_err(|e| format!("Cannot open {} · {e}", path.display()))?;
+            let count = layers.iter().map(|s| s.input).max().unwrap() + 1;
+            if ids.len() != count {
+                return Err(format!(
+                    "This rack requires {count} distinct MIDI inputs in order."
+                ));
+            }
+        } else if !roots.is_empty() {
+            return Err("Use --plugins with --rack.".into());
         }
         if !layers.is_empty() {
             if (0..ids.len()).any(|i| !layers.iter().any(|s| s.input == i)) {
@@ -115,6 +144,7 @@ impl<'a> Options<'a> {
             ids,
             frames,
             layers,
+            roots,
         })
     }
 }
@@ -141,15 +171,18 @@ mod tests {
         assert!(bass.plugin.preset.is_none());
         assert_eq!((piano.input, piano.gain_db), (0, -9.0));
         assert_eq!((bass.input, bass.gain_db), (1, -18.0));
-        assert_eq!(piano.velocity.map(49), None);
-        assert_eq!(piano.velocity.map(50), Some(50));
-        assert_eq!(bass.velocity.map(49), Some(49));
+        assert_eq!(piano.mapping().map(49), None);
+        assert_eq!(piano.mapping().map(50), Some(50));
+        assert_eq!(bass.mapping().map(49), Some(49));
     }
 
     #[test]
     fn rejects_ambiguous_routes_and_unsafe_levels() {
         for args in [
             "a a",
+            "a --plugins test",
+            "a --rack x --vst3 A.vst3",
+            "a --vst3 A.vst3 --rack x",
             "a --frames 0",
             "a b --vst3 A.vst3",
             "a --vst3 B.vst3 --input 2",

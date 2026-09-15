@@ -16,7 +16,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-audio = ["dep:cpal", "dep:rindra-transport"]
+audio = ["dep:cpal", "dep:rindra-transport", "dep:rusqlite", "dep:sha2", "dep:tempfile", "dep:serde", "dep:serde_json"]
 midi = ["dep:midir", "dep:rtrb", "dep:rindra-core"]
 
 [dependencies]
@@ -25,6 +25,11 @@ rindra-protocol = { path = "crates/rindra-protocol" }
 rindra-core = { path = "crates/rindra-core", optional = true }
 midir = { version = "=0.11.2", optional = true }
 rtrb = { version = "=0.4.1", optional = true }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "limits"], optional = true }
+sha2 = { version = "=0.11.3", optional = true }
+tempfile = { version = "=3.27.0", optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "=0.18.2", optional = true, features = ["pipewire"] }
