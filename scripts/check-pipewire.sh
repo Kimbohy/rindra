@@ -101,11 +101,12 @@ fi
 if [[ ${1:-} == --vst3 ]]; then
     export RINDRA_TEST_SYNTH="${RINDRA_TEST_SYNTH:-/usr/lib/vst3/Nekobi.vst3}"
     test -e "$RINDRA_TEST_SYNTH" || { echo "Set RINDRA_TEST_SYNTH to an absolute synth bundle path." >&2; exit 1; }
+    export RINDRA_TEST_MARKER="$tmp/attack-ms"
     record live
     RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
         --features audio,midi private_vst3_performance -- --ignored --nocapture
     finish_recording
-    python3 scripts/check-live.py "$tmp/live.f32"
+    python3 scripts/check-live.py "$tmp/live.f32" "$RINDRA_TEST_MARKER"
 fi
 
 create_sink rindra-spare

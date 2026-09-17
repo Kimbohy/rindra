@@ -34,6 +34,10 @@ pub struct Remote {
 }
 
 impl Remote {
+    pub fn active(&self) -> bool {
+        self.health.state.load(Ordering::Acquire) == ACTIVE
+    }
+
     pub fn stop(&self) {
         let _ = self.health.state.compare_exchange(
             ACTIVE,
@@ -44,7 +48,7 @@ impl Remote {
     }
 
     pub fn render(&mut self, ticket: Ticket, events: &[Output], samples: &mut [[f32; 2]]) -> bool {
-        if self.health.state.load(Ordering::Acquire) == ACTIVE {
+        if self.active() {
             match self.host.cycle(ticket, events, samples) {
                 Ok(missed) => {
                     if missed {
@@ -283,7 +287,7 @@ pub(crate) fn simulated(delay: u32) -> (Remote, rindra_transport::Worker) {
 pub struct Catalog(Vec<(Class, PathBuf)>);
 
 impl Catalog {
-    pub fn scan(roots: &[PathBuf]) -> Self {
+    pub fn scan_until(roots: &[PathBuf], cancelled: impl Fn() -> bool) -> Self {
         let roots = if roots.is_empty() {
             super::defaults()
                 .into_iter()
@@ -298,6 +302,9 @@ impl Catalog {
             eprintln!("Plugin search · {}", text(&error));
         }
         for path in found.paths {
+            if cancelled() {
+                break;
+            }
             match inspect(&path) {
                 Ok(classes) => entries.extend(classes.into_iter().map(|c| (c, path.clone()))),
                 Err(e) => eprintln!("Skipped {} · {}", path.display(), text(&e)),

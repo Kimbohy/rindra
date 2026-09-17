@@ -1,6 +1,7 @@
 //! Route each input to one or more independent instruments.
 mod options;
 mod rack;
+mod recovery;
 mod synth;
 
 use super::stream::{self, Render};
@@ -29,6 +30,7 @@ struct Controls {
 
 enum Action {
     Save(PathBuf),
+    Retry(usize),
 }
 
 impl Controls {
@@ -38,6 +40,14 @@ impl Controls {
             match line.trim() {
                 "quit" | "q" => break,
                 "panic" | "p" => self.panic.store(true, Ordering::Release),
+                cmd if cmd.starts_with("retry ") => match cmd[6..].trim().parse() {
+                    Ok(number) => {
+                        if actions.try_send(Action::Retry(number)).is_err() {
+                            eprintln!("Busy. Try again.");
+                        }
+                    }
+                    Err(_) => eprintln!("Choose an instrument number with retry N."),
+                },
                 cmd if cmd.starts_with("save ") => {
                     if actions
                         .try_send(Action::Save(cmd[5..].trim().into()))
@@ -51,7 +61,9 @@ impl Controls {
                     .and_then(|s| s.trim().parse().ok())
                 {
                     Some(shift @ -48..=48) => self.transpose.store(shift, Ordering::Release),
-                    _ => eprintln!("Use panic, transpose -48 to 48, save FILE.rindra or quit."),
+                    _ => eprintln!(
+                        "Use panic, transpose -48 to 48, save FILE.rindra, retry N or quit."
+                    ),
                 },
             }
         }
@@ -72,7 +84,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             .layers
             .iter()
             .any(|s| s.plugin.snapshot.is_some())
-            .then(|| Catalog::scan(&options.roots));
+            .then(|| Catalog::scan_until(&options.roots, || false));
         for (index, spec) in options.layers.iter_mut().enumerate() {
             let mut start = || {
                 if let (Some(catalog), Some(state)) = (&catalog, &spec.plugin.snapshot) {
@@ -99,13 +111,13 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                 10.0f32.powf(spec.gain_db / 20.0),
             ));
         }
-        if processes.iter().all(Option::is_none) {
+        if catalog.is_none() && processes.iter().all(Option::is_none) {
             return Err("No VST3 instrument could start. Main stays silent.".into());
         }
     }
     let (mut inputs, readers) = Inputs::open(options.ids)?;
     let controls = Arc::new(Controls::default());
-    let player = if layers.is_empty() {
+    let mut player = if layers.is_empty() {
         Player::new(rate, readers, controls.clone())?
     } else {
         Player::prepare(
@@ -116,6 +128,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             options.frames.unwrap() as usize,
         )?
     };
+    let mut recovery = recovery::Recovery::attach(&mut player);
     let (actions, commands) = mpsc::sync_channel(8);
     let mut writer = rack::Writer::default();
     let console = controls.clone();
@@ -126,7 +139,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     let label = if processes.is_empty() {
         "Sine instrument"
     } else {
-        "VST3 instruments · save FILE.rindra"
+        "VST3 instruments · save FILE.rindra · retry N"
     };
     println!("{label} · type panic, transpose N or quit and press Enter");
     stream::start(endpoint, player, |_| {
@@ -134,19 +147,16 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             return Err("Live render failed or callback exceeded the prepared size. Try a larger --frames value.".into());
         }
         inputs.poll()?;
+        recovery.poll(&mut options, &mut processes);
         let quit = controls.quit.load(Ordering::Acquire);
         while let Ok(action) = commands.try_recv() {
             match action {
+                Action::Retry(number) => {
+                    if let Err(e) = recovery.retry(number, &options, &processes, rate) {
+                        eprintln!("{e}");
+                    }
+                }
                 Action::Save(path) => writer.start(path, &options.layers),
-            }
-        }
-        if !processes.is_empty() {
-            let mut active = false;
-            for process in processes.iter_mut().flatten() {
-                active |= process.active();
-            }
-            if !active {
-                return Err("All plugin workers stopped. Main stays silent.".into());
             }
         }
         Ok(quit)
@@ -196,6 +206,7 @@ struct Player {
     events: Vec<Timed>,
     main: Vec<[f32; 2]>,
     discard_through: Option<Instant>,
+    recovery: Option<recovery::Port>,
 }
 
 impl Player {
@@ -264,6 +275,7 @@ impl Player {
             events: Vec::with_capacity(1 + count * (midi::CAPACITY + 1)),
             main: vec![[0.0; 2]; MAX_FRAMES],
             discard_through: None,
+            recovery: None,
         })
     }
 
@@ -375,6 +387,7 @@ impl Player {
         });
         self.engine
             .mix_iter(start, blocks, &mut self.main[..frames]);
+        self.apply_replacement();
         Ok(())
     }
 }

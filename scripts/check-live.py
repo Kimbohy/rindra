@@ -23,13 +23,18 @@ def section(begin_ms, end_ms):
 
 # One instrument, all three, one frozen, then one killed. A missing worker
 # interval at 128 frames is long enough to detect even inside a loud note.
+attack = int(Path(sys.argv[2]).read_text())
 longest = max((len(list(run)) for quiet, run in groupby(
-    section(50, 1200), lambda x: abs(x) < 1e-7) if quiet), default=0)
+    section(50, attack + 300), lambda x: abs(x) < 1e-7) if quiet), default=0)
 if longest >= 128:
     sys.exit(f"Gap in the surviving note: {longest} silent frames")
 peaks = [max(map(abs, section(t, t + 180))) for t in [60, 360, 660, 960]]
 if min(peaks) < 0.001 or not peaks[1] > peaks[2] > peaks[3] or peaks[1] < 1.25 * peaks[0]:
     sys.exit(f"Unexpected levels as workers stopped: {peaks}")
-if any(section(1320, 1500)) or max(map(abs, section(1610, 1800))) < 0.001:
+before = max(map(abs, section(attack - 200, attack - 40)))
+after = max(map(abs, section(attack + 60, attack + 260)))
+if before > 1.1 * peaks[3] or after < 1.15 * before:
+    sys.exit(f"Expected the recovered layer only on the fresh attack: {before}, {after}")
+if any(section(attack + 420, attack + 580)) or max(map(abs, section(attack + 720, attack + 900))) < 0.001:
     sys.exit("Panic did not silence the rack or the next attack failed")
-print(f"PASS layered VST3 playback, stall, exit, Panic and fresh attack · longest silence during hold {longest} frames")
+print(f"PASS rack restore, stall, exit, retry, fresh attack and Panic · longest silence during hold {longest} frames")
