@@ -4,6 +4,17 @@
 
 **Proposal for review, 18 December 2026.** Save a whole show in one file such as **Sunday Session.rindra**. Keep unsaved work, previous versions and physical device settings separately on each computer. A musician should be able to rehearse on Debian, copy the saved show to Windows 11 and see exactly which sounds and outputs still need attention.
 
+## Implemented rack snapshots
+
+The [command-line preview](../README.md#save-and-reopen-a-rack) implements one ordered rack. The remaining show, revision history, drafts, scene editing and migration features below are proposals.
+
+- The [worker](../crates/rindra-worker/src/live.rs) imports an optional VST3 preset and captures the prepared patch on its main thread before receiving keyboard events. Restored workers use the original saved state. The preview has no patch edits during playback. The worker protocol limits each state frame to 16 MiB. A preset file is subject to the same size limit.
+- The [writer](../src/audio/play/rack.rs) uses bundled SQLite with application ID RNDR, schema 1 and a versioned vst3-host 0.12.0 state encoding. A SHA-256 checksum covers the ordered JSON manifest. The manifest records the class, capture time, input position, gain, velocity limits and SHA-256 of each binary patch. Identical state is stored once. Each layer still gets a separate worker.
+- The manifest limit is 1 MiB and the layer limit is 16. Saving takes the prepared snapshots on a background thread, commits one transaction with synchronous EXTRA, closes the temporary database and reads it back. Only a verified copy can be published under a new filename. Checksums detect damage. They do not authenticate the author.
+- Opening validates the file before plugin discovery. Local search roots supply executable paths. Exact class ID, vendor and version matches are required. Offline instances retain their original state. A fresh, uncaptured layer blocks saving. Audio devices and keyboard IDs are chosen on each launch. Temporary transpose, held notes and pedal state stay out of the manifest.
+
+The [recorded tests](live-vst3.md#rack-and-recovery-tests) cover a new player reopening a rack and replacing one worker. Additional tests cover no-clobber publication, rollback on incomplete captures, duplicate patch storage, missing and corrupt data, unsupported schemas and ambiguous matches. Physical power loss, large libraries, live editor updates and Windows round trips remain untested.
+
 ## What the musician sees
 
 [Try the four examples](project-recovery.html). Each starts independently. The preview uses sample data in memory and never opens or saves real projects.

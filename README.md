@@ -2,7 +2,7 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards through a selected stereo output. Each plugin instance runs in its own worker. Debian uses ALSA and PipeWire. The Windows 11 target has passed a compile check. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
+**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards through a selected stereo output. Each plugin instance runs in its own worker. [Save and reopen racks](#save-and-reopen-a-rack) and retry individual failed instruments. Debian uses ALSA and PipeWire. The Rust code passed a Windows x64 target check on Linux with native SQLite compilation bypassed. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
 
 ## Find native VST3 plugins
 
@@ -61,12 +61,28 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 |---|---|---|
 | `--input N` | Number the input IDs in command order starting at 1. Assign every listed keyboard to at least one layer. | 1 |
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
+| `--preset FILE.vstpreset` | Import a matching VST3 preset before playback. | Plugin default |
 | `--gain DB` | Level from −60 to 0 dB | −18 dB |
 | `--velocity MIN MAX` | Inclusive attack range from 1 to 127 | 1 to 127 |
 
-VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. Main uses the first pair of the first active output bus or duplicates a mono output. Unavailable layers are reported and skipped. If all fail, playback stops. Restart the command to retry a failed layer.
+VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. Main uses the first pair of the first active output bus or duplicates a mono output. Unavailable layers stay silent and keep their instrument numbers. A new rack needs at least one working instrument to start. An existing rack can open with every instrument offline. The player stays available for retries if the last running worker fails.
 
 See the [three-instrument test](design/live-vst3.md) for a reproducible Linux setup using virtual MIDI and audio, including simulated worker failures.
+
+### Save and reopen a rack
+
+While playing VST3 instruments, type **save Sunday Session.rindra** and press Enter. Use the path as written, without shell quotes. Wait for **Saved rack**. Each save creates a new file. Choose a different name to keep another version.
+
+To reopen it, provide the local output and the same number of MIDI inputs in the original order. Use the usual plugin folders or specify one or more trusted locations by repeating the search option.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra'
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
+```
+
+The rack stores each prepared patch, input position, gain and velocity range. Live transpose resets on open. Device IDs, buffer size and plugin locations stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
+
+Rindra checks the class ID, vendor and version. A missing or ambiguous match stays offline. An offline layer keeps its saved patch when you save a copy. A new layer without a successful patch capture prevents saving the rack. Check the reported instrument, restore its bundle and retry it. An instrument that cannot capture state may still play. The preview captures patches during preparation and has no live editor, automatic drafts or overwrite command. See the [storage limits and verification](design/project-storage.md#implemented-rack-snapshots).
 
 ### During playback
 
@@ -74,11 +90,13 @@ Type a command and press Enter.
 
 | Command | Result |
 |---|---|
+| `save FILE.rindra` | Write and verify a new VST3 rack in the background. |
+| `retry 2` | Reload offline instrument 2. Wait for the rejoin message and play a fresh note. Only one retry runs at a time. |
 | `transpose 2` | Raise new notes by two semitones. Use −48 through 48, or 0 to reset. Held keys keep their original releases. |
 | `panic` or `p` | Clear sounding notes, pedals and pending attacks on the next render block. |
 | `quit` or `q` | Stop playback. Closing standard input also ends the session. |
 
-The preview supports stereo callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. VST3 processing adds a fixed delay of `--frames` samples (2.67 ms at 48 kHz and 128 frames). Plugin-reported latency is displayed separately and is currently uncompensated. A larger callback than the prepared size stops playback. Try increasing `--frames` if a device needs larger buffers or a worker repeatedly misses its deadline. Panic resets VST3 instances to their default sounds. A slow reload can leave a layer muted.
+The preview supports stereo callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. VST3 processing adds a fixed delay of `--frames` samples (2.67 ms at 48 kHz and 128 frames). Plugin-reported latency is displayed separately and is currently uncompensated. A larger callback than the prepared size stops playback. Try increasing `--frames` if a device needs larger buffers or a worker repeatedly misses its deadline. Panic reloads each captured patch. If capture was unavailable, it tries the original preset or plugin default. A slow reload can leave a layer muted. Use the retry command to recover it.
 
 Without a physical keyboard on Debian, run `./scripts/check-pipewire.sh --play` after the combined release build. The [two-keyboard test](design/pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) records a virtual output and checks the notes, velocity and silence automatically.
 

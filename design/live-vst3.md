@@ -10,7 +10,7 @@ Each request carries a generation, instrument number, sample position, frame cou
 
 The delay is fixed in samples at the requested buffer size. Smaller callbacks can split or join returned blocks. An input that needs more than eight outstanding requests can exhaust the queue. An oversized callback stops the stream. At 48 kHz with 128 frames, the worker delay alone is 2.67 ms. MIDI collection, plugin latency, the device and drivers add their own delays.
 
-Panic advances the generation and rejects all previous audio. The worker replaces its instrument with a fresh default instance before accepting new notes. This can lose unsaved edits and a slow reload can exhaust the queue. Plugin state restoration, live retries and compensation for different plugin latencies remain open.
+Panic advances the generation and rejects all previous audio. The original test used default instances. Current workers restore their prepared patches on Panic. Slow reloads can still exhaust the queue. Plugin latency compensation remains open.
 
 ## Reproduce on Linux
 
@@ -19,7 +19,7 @@ Use a trusted copy of the default Nekobi instrument from Debian's `dpf-plugins-v
 ```sh
 cargo build --locked --release --workspace --all-features
 export RINDRA_TEST_SYNTH=/usr/lib/vst3/Nekobi.vst3
-cargo test --locked --release -p rindra-worker --test live -- --ignored
+cargo test --locked --release -p rindra-worker -- --ignored --nocapture
 ./scripts/check-pipewire.sh --vst3
 ```
 
@@ -27,7 +27,7 @@ The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with 
 
 The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It sends a soft attack outside the first layer's velocity range, then holds C4 above that threshold. The other keyboard layers two C5 voices. The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh E4.
 
-## Recorded results
+## Original recorded results
 
 All three runs used the virtual stereo output at 48 kHz and 128 frames. The first layer used −18 dB and velocities 80–127. Both other layers used −24 dB. No device xruns or over-budget host renders were reported.
 
@@ -38,3 +38,19 @@ All three runs used the virtual stereo output at 48 kHz and 128 frames. The firs
 | 3 | 1,006 | 0.032 | 0 / 7 / 1 | 0 |
 
 The host render measurement covers the mixer callback, excluding work in the plugin processes. The deliberately failed workers account for all late replies. A separate deterministic mixer test checks exact sample continuity when two layers use one keyboard. The recording cannot rule out every audible click. Physical keyboard latency, speaker playback, large sample libraries, bridged plugins, sustained stage loads and Windows execution remain unmeasured. The Windows x64 MSVC workspace passed a compile check.
+
+## Rack and recovery tests
+
+The updated script saves the three layers after a temporary transpose and starts another player with that rack. The recording covers the two failures described above, then a manual retry of instrument 2. The test keeps C4 held, waits for the replacement to join, checks that it stays quiet until a fresh C5, and checks Panic and the next E4. The [callback](../src/audio/play/recovery.rs) swaps a prepared endpoint after routing the current interval. A second queue carries the retired mapping back to the control thread for cleanup. A deterministic test also checks overlapping attacks and releases on one keyboard across the swap.
+
+Three Debian runs at 48 kHz and 128 frames passed. No device xruns or over-budget host renders were reported. The first run preceded the shutdown cleanup change in `a646eff`. The other two included that change.
+
+| Run | Playback callbacks | Worst host render (ms) | Late callbacks for survivor / replacement | Longest near-silent run during hold (frames) |
+|---|---:|---:|---|---:|
+| 1 | 1,241 | 0.030 | 0 / 0 | 0 |
+| 2 | 1,239 | 0.087 | 0 / 0 | 1 |
+| 3 | 1,241 | 0.025 | 0 / 0 | 1 |
+
+Nekobi and Kars both passed the separate worker state round trip. The Nekobi preset test changed normalized Volume from 0.75 to 0.25, imported the preset, captured its state, removed the preset file and read 0.25 from a fresh instance. The DPF controller discovery and teardown warnings remain. A separate local two-layer check opened a saved rack with Kars missing, saved another copy, restored Kars to the search path and retried it. Both instruments started from the copy saved while Kars was unavailable.
+
+Windows x64 passed a Rust target check with the SQLite native build bypassed on Linux. Windows native compilation, linking and playback still need a Windows machine.
