@@ -5,8 +5,9 @@ Updated 22 December 2026. The last completed feature is **rack snapshots and ind
 ## When the user says “continue”
 
 1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `46f4236`.
-2. Start at the first unfinished item below. The user prefers autonomous progress on routine decisions and focused local commits after checks and staged review. Respect newer requests.
-3. Keep this file current. Move finished work into the progress summary, record what actually ran and leave one clear next action. Keep machine-specific files, personal racks and plugin binaries out of Git.
+2. Read the [agreed direction and design index](design/conception.md#agreed-direction) and the detailed sections for the feature in progress. Keep confirmed decisions distinct from proposals, examples and test results. A later correction takes precedence over an earlier option.
+3. Start at the first unfinished item below. The user prefers autonomous progress on routine decisions and focused local commits after checks and staged review. Respect newer requests.
+4. Record new product decisions and corrections in the relevant design notes. Keep this file current with completed work, checks and the next action. Keep machine-specific files, personal racks and plugin binaries out of Git.
 
 ## Next milestone · mixer engine
 

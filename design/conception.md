@@ -8,15 +8,34 @@ The previews use sample data. They illustrate the musician's workflow. No audio,
 
 ## Agreed direction
 
-Rindra is a free, open-source instrument rack for practice, studio work and live performance. Build for Debian first in Rust, support other Linux distributions where practical, and leave room for Windows and macOS. Keep the audio engine, plugin hosting, device access and interface replaceable independently. Evaluate existing components before writing our own.
+Rindra is a free, open-source Rust instrument rack for practice, studio work and live performance. Prioritize stability, low latency, modest resource use and a fluid interface. Debian is the reference platform. Support other Linux distributions where practical and develop for Windows 11 x64 alongside Debian. Windows 10 remains unverified. A future macOS application is a possibility. Hosting macOS plugins on Linux is outside the current scope.
+
+Keep the audio engine, plugin hosting, device access and interface replaceable independently. Evaluate existing components before writing our own. Aim for broad plugin compatibility and verify each platform, format and instrument separately.
 
 - Play a single instrument or layer several from multiple MIDI keyboards. Start with a typical project of 5–15 instruments. This is a design target rather than a product limit.
 - Configure individual levels, splits, velocity ranges and response. Change scenes without cutting off held notes.
 - Support spontaneous Free Play and prepared setlists, with control from MIDI devices, pedals, computer keys and the screen.
 - Provide independent audience and monitor mixes, multiple audio outputs and a return from the external console.
-- Combine clear instrument rows with mixer faders and a fixed Live layout. Keep the approved **rindra** wordmark on one line.
-- Prioritize the Windows build of Pianoteq, Kontakt libraries and a B3 organ. Only the Windows build of Pianoteq is available for this setup. The exact organ product is still unknown. Windows plugin activation, editing, restoration and performance on Debian need testing.
+- Use a hybrid interface with clear instrument rows, mixer faders and a fixed Live layout. Make common actions easy to find and keep advanced routing accessible. Custom player layouts can wait.
+- Prioritize the Windows build of Pianoteq, Kontakt libraries and a B3 organ. Only the Windows build of Pianoteq is available for this setup. The organ could be Waterfall B3 or Hammond B-3X. Keep both possibilities open until identified. Windows plugin activation, editing, restoration and performance on Debian need testing.
 - Plan for built-in and external effects after the basic rack works. Leave recording, backing tracks, metronome and custom performance layouts for later.
+
+### Approved wordmark and app icon
+
+Keep **rindra** lowercase, in one piece and on one line, including inside the [app icon](logo/rindra-icon.svg). In the [approved wordmark](logo/rindra.svg), the letters **rin** form an upside-down piano keyboard. The black keys rise from the bottom edge. Leave the white keys flat, without lighting, shadows or a triangular detail on the left of the **n**. Keep the narrow gap in the **n** close to the spacing between the tops of **r** and **i**. The [preview](logo/preview.png) shows the result. Earlier experiments with note names and an unsplit **n** were superseded.
+
+### Where to find the details
+
+This is a decision record. The numbered sections below retain their original numbers. Use the written behavior over an isolated option letter. Examples in the interactive studies illustrate the workflow and do not establish defaults.
+
+| Topic | Detailed notes |
+|---|---|
+| Playing, layering and changing sounds | [Scene and setlist decisions](#step-04--instrument-pool-scenes-and-setlists--agreed), [MIDI routing](midi-routing.md), [note ownership and sustain](midi-engine.md), [velocity](velocity.md) |
+| Controller and scene recall | [Physical fader Pickup and mapping](midi-learn.md), [per-scene fader and transpose settings](project-storage.md#scene-recall-during-a-show) |
+| Audience, monitors and returns | [Audio routing](audio-routing.md), [processing and effect editors](mixer-effects.md) |
+| Interface and setup | [Rack, Mixer and Live study](rindra.html), [first sound](first-sound.md), [GUI comparison](gui-comparison.md) |
+| Instruments, operating systems and stability | [Plugin compatibility](plugin-hosting.md), [Windows and local network testing](platforms.md), [worker isolation](audio-engine.md), [rehearsal plan](performance.md) |
+| Architecture and implementation | [Rust architecture](rust-architecture.md), [technology comparison](technology-review.md), [starting decisions](implementation-baseline.md), [current handoff](../HANDOFF.md) |
 
 ## Step 04 · Instrument pool, scenes and setlists · Agreed
 
