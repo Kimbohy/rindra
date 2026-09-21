@@ -4,7 +4,7 @@
 
 The previews use sample data. They illustrate the musician's workflow. No audio, MIDI, plugin loading, persistence or performance measurement takes place.
 
-**The offline Rust core is implemented.** See the [development checks](build-and-release.md) and [test results](engine-tests.md). Steps 19–21 record the starting choices where earlier proposals left options open.
+**For current implementation status, see the [development handoff](../HANDOFF.md).** These design notes preserve the original planning sequence. Statements about pending tests and the initial scaffold reflect the time of writing. Steps 19–21 record the starting choices where earlier proposals left options open.
 
 ## Agreed direction
 

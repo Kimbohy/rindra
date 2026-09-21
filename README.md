@@ -160,6 +160,8 @@ Open the local HTML files in a browser. The previews use simulated inputs and so
 
 ## Development
 
+**Continuing implementation?** Start with the [development handoff](HANDOFF.md) for the current milestone, next step and local checks.
+
 1. Read the [first playable scope](design/first-playable.md) and [technology decisions](design/implementation-baseline.md).
 2. Check the [development environment and release plan](design/build-and-release.md).
 3. Compare the [engine tests and results](design/engine-tests.md) with the [reference sequence](design/note-trace.csv).
