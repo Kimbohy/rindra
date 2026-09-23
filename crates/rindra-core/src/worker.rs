@@ -29,8 +29,6 @@ pub(crate) struct Worker {
     pub events: Vec<Output>,
     pub pedals: [Option<Source>; 16],
     pub ticket: Option<Ticket>,
-    gain: f32,
-    target_gain: f32,
 }
 
 impl Worker {
@@ -41,8 +39,6 @@ impl Worker {
             events: Vec::with_capacity(capacity),
             pedals: [None; 16],
             ticket: None,
-            gain: 1.0,
-            target_gain: 1.0,
         }
     }
 
@@ -109,81 +105,44 @@ impl Engine {
             .get(instrument)
             .map_or(&[], |w| w.events.as_slice())
     }
+}
 
-    /// Set linear amplitude in 0..=1. A startup level applies immediately.
-    /// Subsequent changes ramp over the next interval.
-    pub fn set_gain(&mut self, instrument: usize, gain: f32) -> bool {
-        let startup = self.sample() == 0;
-        let Some(worker) = self.workers.get_mut(instrument) else {
-            return false;
+/// Accept at most one complete result per worker and retire missing tickets.
+/// Count worker results once, regardless of the number of destinations.
+pub(crate) fn consume_blocks<'a>(
+    workers: &mut [Worker],
+    start: u64,
+    frames: usize,
+    blocks: impl IntoIterator<Item = AudioBlock<'a>>,
+    mut accept: impl FnMut(usize, &[[f32; 2]]),
+) -> MixReport {
+    let mut report = MixReport::default();
+    for block in blocks {
+        let ticket = block.ticket;
+        let Some(w) = workers.get_mut(ticket.instrument) else {
+            report.rejected += 1;
+            continue;
         };
-        if !(0.0..=1.0).contains(&gain) {
-            return false;
+        if !w.enabled
+            || w.ticket != Some(ticket)
+            || ticket.start != start
+            || ticket.frames as usize != frames
+            || block.samples.len() != frames
+        {
+            report.rejected += 1;
+            continue;
         }
-        worker.target_gain = gain;
-        if startup {
-            worker.gain = gain;
-        }
-        true
+        w.ticket = None;
+        report.mixed += 1;
+        accept(ticket.instrument, block.samples);
     }
-
-    /// Mix the last requested interval before calling process again. Missing,
-    /// stale and duplicate results contribute silence.
-    pub fn mix(
-        &mut self,
-        start: u64,
-        blocks: &[AudioBlock<'_>],
-        main: &mut [[f32; 2]],
-    ) -> MixReport {
-        self.mix_iter(start, blocks.iter().copied(), main)
-    }
-
-    /// Mix directly from prepared instrument buffers without allocating a
-    /// temporary list of borrowed blocks in the audio callback.
-    pub fn mix_iter<'a>(
-        &mut self,
-        start: u64,
-        blocks: impl IntoIterator<Item = AudioBlock<'a>>,
-        main: &mut [[f32; 2]],
-    ) -> MixReport {
-        main.fill([0.0; 2]);
-        let mut report = MixReport::default();
-        for block in blocks {
-            let ticket = block.ticket;
-            let Some(w) = self.workers.get_mut(ticket.instrument) else {
-                report.rejected += 1;
-                continue;
-            };
-            if !w.enabled
-                || w.ticket != Some(ticket)
-                || ticket.start != start
-                || ticket.frames as usize != main.len()
-                || block.samples.len() != main.len()
-            {
-                report.rejected += 1;
-                continue;
-            }
+    for w in workers {
+        if w.ticket
+            .is_some_and(|t| t.start == start && t.frames as usize == frames)
+        {
             w.ticket = None;
-            report.mixed += 1;
-            let delta = (w.target_gain - w.gain) / main.len() as f32;
-            for (i, (out, sample)) in main.iter_mut().zip(block.samples).enumerate() {
-                if !sample[0].is_finite() || !sample[1].is_finite() {
-                    continue;
-                }
-                let gain = w.gain + delta * (i + 1) as f32;
-                out[0] += sample[0] * gain;
-                out[1] += sample[1] * gain;
-            }
+            report.missing += 1;
         }
-        for w in &mut self.workers {
-            if w.ticket
-                .is_some_and(|t| t.start == start && t.frames as usize == main.len())
-            {
-                w.ticket = None;
-                report.missing += 1;
-            }
-            w.gain = w.target_gain;
-        }
-        report
     }
+    report
 }

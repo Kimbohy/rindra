@@ -1,3 +1,4 @@
+use crate::mixer::Mixer;
 use crate::worker::Worker;
 use crate::{Command, Connection, Message, Pedal, Scene, Source, Ticket, Timed, Transpose};
 
@@ -55,6 +56,7 @@ struct Voice {
 pub struct Engine {
     inputs: Vec<Input>,
     pub(crate) workers: Vec<Worker>,
+    pub(crate) mixer: Mixer,
     scenes: Vec<Scene>,
     scene: Option<usize>,
     next_scene: Option<usize>,
@@ -115,6 +117,7 @@ impl Engine {
             workers: (0..instruments)
                 .map(|_| Worker::new(limits.events_per_worker))
                 .collect(),
+            mixer: Mixer::new(instruments),
             scenes,
             scene: None,
             next_scene: Some(0),

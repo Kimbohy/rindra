@@ -240,3 +240,39 @@ fn stalled_layer_cannot_stop_or_retime_a_healthy_layer_on_the_same_input() {
     assert_eq!(player.engine.skipped_layers().count(), 16);
     assert!(!player.controls.failed.load(Ordering::Acquire));
 }
+
+#[test]
+fn stereo_playback_uses_only_the_rack_main_levels() {
+    use rindra_core::Bus;
+
+    let (_source, reader) = midi::pipe();
+    let (piano, mut first) = crate::plugins::live::simulated(4);
+    let (pad, mut second) = crate::plugins::live::simulated(4);
+    let instruments = [(piano, 0.5), (pad, 0.25)]
+        .into_iter()
+        .map(|(remote, gain)| {
+            Instrument::new(
+                0,
+                Sound::Plugin(Some(Box::new(remote))),
+                Velocity::default(),
+                gain,
+            )
+        })
+        .collect();
+    let mut player = Player::prepare(48000, vec![reader], Arc::default(), instruments, 4).unwrap();
+    assert!(player.engine.set_send_mute(0, Bus::MONITOR, true));
+    let now = Instant::now();
+    let mut data = [9.0f32; 8];
+    player.render(&mut data, now);
+    assert_eq!(data, [0.0; 8]);
+    for (worker, stereo) in [(&mut first, [0.25, -0.125]), (&mut second, [-0.125, 0.5])] {
+        worker
+            .step(|_, _, samples| {
+                samples.fill(stereo);
+                Ok(())
+            })
+            .unwrap();
+    }
+    player.render(&mut data, now);
+    assert_eq!(data.as_chunks::<2>().0, &[[0.09375, 0.0625]; 4]);
+}
