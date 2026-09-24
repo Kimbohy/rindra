@@ -2,6 +2,19 @@
 
 [Product design](conception.md) · [Interactive routing study](audio-routing.html) · [Mixer view](mixer.png)
 
+## Offline mixer in rindra-core
+
+The [mixer](../crates/rindra-core/src/mixer.rs) splits each accepted stereo worker block before applying any send level. A new engine sends each instrument to Main and Monitor at unity. The existing player sets the Main sends from the rack and supplies only the Main buffer. The command line still has one stereo output, no external capture and no saved monitor settings.
+
+For a custom layout, start with [`MixPlan::default()`](../crates/rindra-core/src/mixer/plan.rs). This draft contains Main and Monitor with no connections. Add the desired groups, outputs, monitors and sends explicitly. Prepare it with `Engine::prepare_mixer` before the first interval. Preparation validates the endpoints, rejects duplicate sends and cycles, orders nested groups and reserves one stereo buffer per group for the chosen maximum frame count. A failed draft leaves the previous mixer intact.
+
+- A group applies its master to the sum before sending it onward. Public outputs and monitors are final destinations. A console return can go directly to one or more monitors only. Even a send starting at zero gain must obey these rules.
+- Send and master levels use linear amplitude from 0 to 1. Startup settings apply immediately. Later gain and mute changes ramp over one interval, including when a worker is late or a mix has no output. Moving a muted fader sets its next audible level.
+- Call `Engine::process`, then `mix_outputs` once per interval with worker results in stable rack order. Provide the console separately. A missing worker contributes silence across all mixes. Panic invalidates instrument audio while leaving the private input available.
+- A `BusOutput` binds a logical mix to a caller-owned stereo buffer for the interval. An unassigned buffer is cleared. Omitting a bus keeps its controls available. Output bindings belong to the caller and never change the graph. Group handles and mismatched bus roles are rejected.
+
+Run `cargo test --locked -p rindra-core` for the [tested example](../crates/rindra-core/src/mixer/plan.rs), [strip and master tests](../crates/rindra-core/tests/mixer.rs) and [routing tests](../crates/rindra-core/tests/buses.rs). These use in-memory signals. Multi-output hardware and live console capture still need separate checks.
+
 ## Use the same project at home and on stage
 
 Rindra should work with the laptop alone. A musician who later adds an audio interface should be able to assign the existing mixes to new outputs once for the whole project. The setups below are examples, not detected hardware.

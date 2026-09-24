@@ -111,6 +111,8 @@ cargo test --locked --workspace
 
 The [example](crates/rindra-core/examples/first_session.rs) prints eight messages. Two simulated keyboards play C4. When the piano is transposed, its original release still goes to note 60. The next strike goes to 62. The bass keeps its own octave shift. This demonstration is silent.
 
+To check the [offline stereo mixer](design/audio-routing.md#offline-mixer-in-rindra-core), run `cargo test --locked -p rindra-core --test mixer --test buses`. The tests use simulated instruments, groups and a private console return. Live playback still sends only Main to one stereo pair.
+
 ## Check MIDI inputs without sound
 
 On Debian the `midi` feature uses the ALSA sequencer and needs pkgconf and libasound2-dev to build. Windows uses WinMM. Run these commands with IDs from the current list.

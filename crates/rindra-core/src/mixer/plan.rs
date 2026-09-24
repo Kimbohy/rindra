@@ -33,6 +33,38 @@ impl From<Bus> for MixSource {
 
 /// A logical routing draft. Bus handles are local to this plan. Only explicit
 /// sends are connected, so a group can replace a direct path without doubling it.
+///
+/// Send a piano through a group to Main. Give the player an independent
+/// piano level and a private console return. Each source plays one frame.
+///
+/// ```
+/// use rindra_core::{AudioBlock, Bus, BusKind, BusOutput, Engine, Limits, MixPlan, MixSource, Scene};
+///
+/// let mut engine = Engine::new(0, 1, vec![Scene { layers: vec![] }], Limits::default())?;
+/// let mut plan = MixPlan::default();
+/// let keys = plan.add_bus(BusKind::Group);
+/// plan.send(0, keys, 1.0);
+/// plan.send(keys, Bus::MAIN, 0.5);
+/// plan.send(0, Bus::MONITOR, 0.25);
+/// plan.send(MixSource::ConsoleReturn, Bus::MONITOR, 1.0);
+/// engine.prepare_mixer(&plan, 128)?;
+///
+/// engine.process(2, &[])?;
+/// let piano = AudioBlock {
+///     ticket: engine.ticket(0).unwrap(),
+///     samples: &[[0.5, -0.25], [0.0, 0.0]],
+/// };
+/// let console = [[0.0, 0.0], [0.25, 0.5]];
+/// let mut main = [[0.0; 2]; 2];
+/// let mut monitor = main;
+/// engine.mix_outputs(0, [piano], 2, Some(&console), &mut [
+///     BusOutput { bus: Some(Bus::MAIN), samples: &mut main },
+///     BusOutput { bus: Some(Bus::MONITOR), samples: &mut monitor },
+/// ])?;
+/// assert_eq!(main, [[0.25, -0.125], [0.0, 0.0]]);
+/// assert_eq!(monitor, [[0.125, -0.0625], console[1]]);
+/// # Ok::<(), &'static str>(())
+/// ```
 #[derive(Clone)]
 pub struct MixPlan {
     buses: Vec<BusKind>,

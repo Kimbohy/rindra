@@ -1,10 +1,10 @@
 # Rindra development handoff
 
-Updated 22 December 2026. The last completed feature is **rack snapshots and individual VST3 recovery**. The next milestone is the **mixer engine**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
+Updated 22 December 2026. The **offline stereo mixer and routing graph** are complete. Next, **expose mixer controls in live playback and save logical routing**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
 
 ## When the user says “continue”
 
-1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `46f4236`.
+1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `254e027`.
 2. Read the [agreed direction and design index](design/conception.md#agreed-direction) and the detailed sections for the feature in progress. Keep confirmed decisions distinct from proposals, examples and test results. A later correction takes precedence over an earlier option.
 3. Start at the first unfinished item below. The user prefers autonomous progress on routine decisions and focused local commits after checks and staged review. Respect newer requests.
 4. Record new product decisions and corrections in the relevant design notes. Keep this file current with completed work, checks and the next action. Keep machine-specific files, personal racks and plugin binaries out of Git.
@@ -13,9 +13,9 @@ Updated 22 December 2026. The last completed feature is **rack snapshots and ind
 
 Read [audio routing](design/audio-routing.md), [audio engine](design/audio-engine.md) and [mixer effects](design/mixer-effects.md). The [routing study](design/audio-routing.html) illustrates intended behavior. The sequence below is a suggested implementation order.
 
-- [ ] **Start here.** Add an offline, deterministic mixer to the dependency-free Rust core. Trace `Engine::mix_iter` in [worker.rs](crates/rindra-core/src/worker.rs) and `Player::block` in [play/mod.rs](src/audio/play/mod.rs). Test two instrument strips feeding Main and a separate monitor mix. Verify independent gain and mute, pre-fader monitor sends and unchanged stereo Main playback for existing racks. Keep ticket validation, gain ramps and late-worker isolation. A pre-fader send needs the signal before Main gain is applied.
-- [ ] Add user-created groups, sends and monitor mixes within available resources. Prepare buffers and validate routes away from the callback. Reject routing cycles and every direct or indirect path from the private console return to Main. Keep unassigned mixes editable and silent at hardware outputs.
-- [ ] Connect the mixer to live playback and expose controls. Persist logical routing with backward compatibility for schema 1. Keep physical output assignments local. Verify old racks and isolated worker retries with the new mixer.
+- [x] **Offline mixer** (`62cfcff`). [Worker validation](crates/rindra-core/src/worker.rs) accepts each ticket once. [The mixer](crates/rindra-core/src/mixer.rs) splits the original stereo signal into independent sends, with one-block gain and mute ramps. [Strip tests](crates/rindra-core/tests/mixer.rs) and [player tests](src/audio/play/tests.rs) cover the split and stereo Main compatibility.
+- [x] **Custom routing** (`254e027`). [MixPlan](crates/rindra-core/src/mixer/plan.rs) prepares group buffers, validates routes and orders groups before playback. The private console return can feed only terminal monitors. [Bus tests](crates/rindra-core/tests/buses.rs) include cycles, unassigned mixes, role changes, Panic and stale intervals.
+- [ ] **Start here.** Expose mixer controls and persist logical routing with backward compatibility for schema 1. [Player::prepare and Player::block](src/audio/play/mod.rs) currently set only per-instrument Main levels and call `mix_iter` for one stereo pair. Read the [offline mixer contract](design/audio-routing.md#offline-mixer-in-rindra-core) and [rack storage](src/audio/play/rack.rs). Prepare custom routes before playback, apply level and mute edits at block boundaries and keep output assignments local. Verify old racks and isolated worker retries. Live console capture is still pending.
 - [ ] Support independently addressable output pairs. [Stream preparation](src/audio/stream.rs) and the current player assume exactly two channels. Test distinct virtual channels, device loss and explicit reassignment. Never merge a private mix into Main or silently switch devices. Multiple independently clocked devices need separate validation.
 
 ## What exists
@@ -45,6 +45,7 @@ cargo test --locked -p rindra-core
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-features
+cargo test --locked --release --workspace --all-features
 cargo build --locked --release --workspace --all-features
 ```
 
@@ -52,16 +53,20 @@ For live changes, build both release binaries as above. The [private PipeWire ch
 
 ```sh
 export RINDRA_TEST_SYNTH="$PWD/.rindra-local/fixtures/usr/lib/vst3/Nekobi.vst3"
+cargo test --locked --release -p rindra --all-features two_virtual_keyboards_survive_one_unplug -- --ignored
 cargo test --locked --release -p rindra-worker -- --ignored
 ./scripts/check-pipewire.sh --play
 ./scripts/check-pipewire.sh --vst3
 ```
 
-The last Debian run passed the debug and release suites. Three recorded recovery trials had zero reported xruns. Nekobi and Kars restored state, with DPF controller and teardown warnings. A local two-layer example is at `.rindra-local/Keys.rindra`. Physical keyboard latency, sustained stage loads and real multi-output hardware remain unmeasured. The 2.67 ms worker delay at 48 kHz and 128 frames is only part of total latency.
+The mixer changes passed formatting, Clippy, the release build and 77 workspace tests in each of debug and release on Debian. The five environment-specific tests also passed separately. The recorded PipeWire Main checks reported zero xruns and the healthy instrument had no gap during the Nekobi stall, exit and retry test. Earlier trials also restored Kars. The known DPF controller and teardown warnings remain.
 
-The previous Windows check on Linux used the local Rust sysroot and bypassed native SQLite compilation. It establishes Rust target compatibility only. Native building, linking and playback on Windows 11 remain pending.
+A temporary allocator counter measured zero heap calls during 10,000 offline blocks with 15 simulated instruments, two groups, Main, two monitors and a console return. Physical keyboard latency, sustained stage loads and real multi-output hardware remain unmeasured. The 2.67 ms worker delay at 48 kHz and 128 frames is only part of total latency. A local two-layer example is at `.rindra-local/Keys.rindra`.
+
+The Windows workspace check and release core build passed on Linux using the local Rust sysroot. The workspace check bypassed native SQLite compilation. Native building, linking and playback on Windows 11 remain pending.
 
 ```sh
 source .rindra-local/windows-env.sh
 LIBSQLITE3_SYS_USE_PKG_CONFIG=1 cargo check --locked --workspace --all-features --all-targets --target x86_64-pc-windows-msvc
+cargo build --locked --release -p rindra-core --target x86_64-pc-windows-msvc
 ```
