@@ -196,6 +196,9 @@ impl Engine {
         if frames == 0 {
             return Err("empty sample interval");
         }
+        if frames as usize > self.mixer.max_frames {
+            return Err("sample interval exceeds prepared mixer size");
+        }
         let end = self
             .clock
             .checked_add(u64::from(frames))
@@ -271,6 +274,7 @@ impl Engine {
                 frames,
             });
         }
+        self.mixer.interval = Some((start, frames as usize));
         self.clock = end;
         Ok(count)
     }

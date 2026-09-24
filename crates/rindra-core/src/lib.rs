@@ -13,7 +13,7 @@ mod worker;
 
 pub use controls::{Curve, Pickup, Velocity};
 pub use engine::{Engine, Limits, Statistics};
-pub use mixer::Bus;
+pub use mixer::{Bus, BusKind, BusOutput, MixPlan, MixSource};
 pub use worker::{AudioBlock, MixReport, Ticket};
 
 /// A keyboard role on a particular MIDI channel.

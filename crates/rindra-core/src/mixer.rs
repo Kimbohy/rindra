@@ -1,14 +1,27 @@
 //! Mix validated worker audio before any destination's fader is applied.
+mod plan;
+
 use crate::worker::consume_blocks;
 use crate::{AudioBlock, Engine, MixReport};
+pub use plan::{BusKind, MixPlan, MixSource};
 
 /// Logical stereo bus. A bus has no hardware assignment in the core.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub struct Bus(usize);
+pub struct Bus {
+    index: usize,
+    // A stale audience binding must never select a private mix in a new plan.
+    kind: BusKind,
+}
 
 impl Bus {
-    pub const MAIN: Self = Self(0);
-    pub const MONITOR: Self = Self(1);
+    pub const MAIN: Self = Self {
+        index: 0,
+        kind: BusKind::Output,
+    };
+    pub const MONITOR: Self = Self {
+        index: 1,
+        kind: BusKind::Monitor,
+    };
 }
 
 #[derive(Clone, Copy)]
@@ -66,9 +79,11 @@ impl Fader {
         }
         let gains = self.ramp(output.len());
         for ((out, &[left, right]), gain) in output.iter_mut().zip(samples).zip(gains) {
-            if left.is_finite() && right.is_finite() {
-                out[0] += left * gain;
-                out[1] += right * gain;
+            // Skip a corrupt stereo frame or a contribution that would
+            // overflow a sum. Keep the other instruments' samples intact.
+            let sum = [out[0] + left * gain, out[1] + right * gain];
+            if sum[0].is_finite() && sum[1].is_finite() {
+                *out = sum;
             }
         }
     }
@@ -85,16 +100,124 @@ impl Fader {
     }
 }
 
+/// One caller-owned stereo pair. Unassigned pairs are always cleared.
+pub struct BusOutput<'a> {
+    pub bus: Option<Bus>,
+    pub samples: &'a mut [[f32; 2]],
+}
+
+#[derive(Clone)]
+struct SendLevel {
+    to: Bus,
+    fader: Fader,
+}
+
+struct Channel {
+    kind: BusKind,
+    master: Fader,
+    sends: Vec<SendLevel>,
+    // Only groups own scratch space. Terminal mixes write directly to the
+    // caller's buffers, and can be left unassigned without affecting routing.
+    samples: Vec<[f32; 2]>,
+    slot: Option<usize>,
+}
+
+impl Channel {
+    fn new(kind: BusKind) -> Self {
+        Self {
+            kind,
+            master: Fader::UNITY,
+            sends: Vec::new(),
+            samples: Vec::new(),
+            slot: None,
+        }
+    }
+
+    fn buffer<'a>(
+        &'a mut self,
+        outputs: &'a mut [BusOutput<'_>],
+        frames: usize,
+    ) -> Option<&'a mut [[f32; 2]]> {
+        if self.kind == BusKind::Group {
+            Some(&mut self.samples[..frames])
+        } else {
+            Some(outputs[self.slot?].samples)
+        }
+    }
+}
+
 pub(crate) struct Mixer {
-    sends: Vec<[Fader; 2]>,
-    masters: [Fader; 2],
+    inputs: Vec<Vec<SendLevel>>,
+    console: Vec<SendLevel>,
+    channels: Vec<Channel>,
+    groups: Vec<Bus>,
+    pub max_frames: usize,
+    pub interval: Option<(u64, usize)>,
 }
 
 impl Mixer {
     pub fn new(instruments: usize) -> Self {
+        let stereo = [Bus::MAIN, Bus::MONITOR].map(|to| SendLevel {
+            to,
+            fader: Fader::UNITY,
+        });
         Self {
-            sends: vec![[Fader::UNITY; 2]; instruments],
-            masters: [Fader::UNITY; 2],
+            inputs: vec![stereo.to_vec(); instruments],
+            console: Vec::new(),
+            channels: vec![
+                Channel::new(BusKind::Output),
+                Channel::new(BusKind::Monitor),
+            ],
+            groups: Vec::new(),
+            max_frames: u32::MAX as usize,
+            interval: None,
+        }
+    }
+
+    fn channel_mut(&mut self, bus: Bus) -> Option<&mut Channel> {
+        self.channels
+            .get_mut(bus.index)
+            .filter(|c| c.kind == bus.kind)
+    }
+
+    fn sends_mut(&mut self, source: MixSource) -> Option<&mut Vec<SendLevel>> {
+        match source {
+            MixSource::Instrument(i) => self.inputs.get_mut(i),
+            MixSource::Bus(bus) => Some(&mut self.channel_mut(bus)?.sends),
+            MixSource::ConsoleReturn => Some(&mut self.console),
+        }
+    }
+
+    fn send_mut(&mut self, source: MixSource, to: Bus) -> Option<&mut Fader> {
+        self.sends_mut(source)?
+            .iter_mut()
+            .find(|s| s.to == to)
+            .map(|s| &mut s.fader)
+    }
+
+    fn finish(&mut self) {
+        // Missing workers and unassigned sends follow the same audio clock.
+        for send in self.inputs.iter_mut().flatten().chain(&mut self.console) {
+            send.fader.finish();
+        }
+        for channel in &mut self.channels {
+            channel.master.finish();
+            for send in &mut channel.sends {
+                send.fader.finish();
+            }
+        }
+    }
+}
+
+fn route(
+    sends: &[SendLevel],
+    samples: &[[f32; 2]],
+    channels: &mut [Channel],
+    outputs: &mut [BusOutput<'_>],
+) {
+    for send in sends {
+        if let Some(out) = channels[send.to.index].buffer(outputs, samples.len()) {
+            send.fader.add(samples, out);
         }
     }
 }
@@ -105,34 +228,39 @@ impl Engine {
         self.set_send_gain(instrument, Bus::MAIN, gain)
     }
 
-    /// Set a pre-fader send independently of every other bus. All levels start
-    /// at unity. Startup changes are immediate, later edits ramp for one block.
-    pub fn set_send_gain(&mut self, instrument: usize, bus: Bus, gain: f32) -> bool {
+    /// Edit an existing send. Instrument sends precede the Main fader.
+    /// Startup changes are immediate, later edits ramp for one block.
+    pub fn set_send_gain(&mut self, source: impl Into<MixSource>, bus: Bus, gain: f32) -> bool {
         let startup = self.sample() == 0;
         self.mixer
-            .sends
-            .get_mut(instrument)
-            .is_some_and(|sends| sends[bus.0].set_gain(gain, startup))
+            .send_mut(source.into(), bus)
+            .is_some_and(|send| send.set_gain(gain, startup))
     }
 
     /// Mute leaves the send's level editable and the instrument running.
-    pub fn set_send_mute(&mut self, instrument: usize, bus: Bus, muted: bool) -> bool {
+    pub fn set_send_mute(&mut self, source: impl Into<MixSource>, bus: Bus, muted: bool) -> bool {
         let startup = self.sample() == 0;
-        let Some(sends) = self.mixer.sends.get_mut(instrument) else {
+        let Some(send) = self.mixer.send_mut(source.into(), bus) else {
             return false;
         };
-        sends[bus.0].set_mute(muted, startup);
+        send.set_mute(muted, startup);
         true
     }
 
     pub fn set_master_gain(&mut self, bus: Bus, gain: f32) -> bool {
         let startup = self.sample() == 0;
-        self.mixer.masters[bus.0].set_gain(gain, startup)
+        self.mixer
+            .channel_mut(bus)
+            .is_some_and(|c| c.master.set_gain(gain, startup))
     }
 
-    pub fn set_master_mute(&mut self, bus: Bus, muted: bool) {
+    pub fn set_master_mute(&mut self, bus: Bus, muted: bool) -> bool {
         let startup = self.sample() == 0;
-        self.mixer.masters[bus.0].set_mute(muted, startup);
+        let Some(channel) = self.mixer.channel_mut(bus) else {
+            return false;
+        };
+        channel.master.set_mute(muted, startup);
+        true
     }
 
     /// Mix the last requested interval before calling process again. Missing,
@@ -153,7 +281,17 @@ impl Engine {
         blocks: impl IntoIterator<Item = AudioBlock<'a>>,
         main: &mut [[f32; 2]],
     ) -> MixReport {
-        self.render_mix(start, blocks, &mut [main])
+        let frames = main.len();
+        let mut outputs = [BusOutput {
+            bus: Some(Bus::MAIN),
+            samples: main,
+        }];
+        let mut blocks = blocks.into_iter();
+        self.mix_outputs(start, &mut blocks, frames, None, &mut outputs)
+            .unwrap_or_else(|_| MixReport {
+                rejected: blocks.count(),
+                ..MixReport::default()
+            })
     }
 
     /// Consume each ticket once for both mixes. Supply blocks in stable rack
@@ -166,23 +304,79 @@ impl Engine {
         main: &mut [[f32; 2]],
         monitor: &mut [[f32; 2]],
     ) -> Result<MixReport, &'static str> {
-        if main.len() != monitor.len() || main.is_empty() {
-            main.fill([0.0; 2]);
-            monitor.fill([0.0; 2]);
-            return Err("expected equal nonempty Main and Monitor buffers");
+        self.mix_outputs(
+            start,
+            blocks,
+            main.len(),
+            None,
+            &mut [
+                BusOutput {
+                    bus: Some(Bus::MAIN),
+                    samples: main,
+                },
+                BusOutput {
+                    bus: Some(Bus::MONITOR),
+                    samples: monitor,
+                },
+            ],
+        )
+    }
+
+    /// Render a prepared graph. Supply the console separately, never as worker
+    /// audio. Invalid bindings silence every pair without consuming any tickets.
+    pub fn mix_outputs<'a>(
+        &mut self,
+        start: u64,
+        blocks: impl IntoIterator<Item = AudioBlock<'a>>,
+        frames: usize,
+        console: Option<&[[f32; 2]]>,
+        outputs: &mut [BusOutput<'_>],
+    ) -> Result<MixReport, &'static str> {
+        for out in &mut *outputs {
+            out.samples.fill([0.0; 2]);
         }
-        Ok(self.render_mix(start, blocks, &mut [main, monitor]))
+        if frames == 0
+            || frames > self.mixer.max_frames
+            || console.is_some_and(|s| s.len() != frames)
+            || outputs.iter().any(|out| out.samples.len() != frames)
+        {
+            return Err("invalid mixer buffer size");
+        }
+        for channel in &mut self.mixer.channels {
+            channel.slot = None;
+        }
+        for (slot, output) in outputs.iter().enumerate() {
+            let Some(bus) = output.bus else { continue };
+            let channel = self.mixer.channel_mut(bus).ok_or("unknown output bus")?;
+            if channel.kind == BusKind::Group || channel.slot.is_some() {
+                return Err("expected distinct terminal mixes");
+            }
+            channel.slot = Some(slot);
+        }
+        // A retry of an already consumed interval must not replay the private
+        // input or advance a fader on a different interval's clock.
+        if self.mixer.interval != Some((start, frames)) {
+            return Ok(MixReport {
+                rejected: blocks.into_iter().count(),
+                ..MixReport::default()
+            });
+        }
+        self.mixer.interval = None;
+        Ok(self.render_mix(start, blocks, frames, console, outputs))
     }
 
     fn render_mix<'a>(
         &mut self,
         start: u64,
         blocks: impl IntoIterator<Item = AudioBlock<'a>>,
-        outputs: &mut [&mut [[f32; 2]]],
+        frames: usize,
+        console: Option<&[[f32; 2]]>,
+        outputs: &mut [BusOutput<'_>],
     ) -> MixReport {
-        let frames = outputs[0].len();
-        for out in &mut *outputs {
-            out.fill([0.0; 2]);
+        let mixer = &mut self.mixer;
+        let channels = &mut mixer.channels;
+        for bus in &mixer.groups {
+            channels[bus.index].samples[..frames].fill([0.0; 2]);
         }
         let report = consume_blocks(
             &mut self.workers,
@@ -190,21 +384,33 @@ impl Engine {
             frames,
             blocks,
             |instrument, samples| {
-                for (send, out) in self.mixer.sends[instrument].iter().zip(&mut *outputs) {
-                    send.add(samples, out);
-                }
+                route(&mixer.inputs[instrument], samples, channels, outputs);
             },
         );
-        for (master, out) in self.mixer.masters.iter().zip(outputs) {
-            master.apply(out);
+        for bus in &mixer.groups {
+            let i = bus.index;
+            let group = &mut channels[i];
+            group.master.apply(&mut group.samples[..frames]);
+            for index in 0..group.sends.len() {
+                let to = channels[i].sends[index].to.index;
+                // The prepared order excludes self-edges and invalid indices.
+                let [source, destination] = channels.get_disjoint_mut([i, to]).unwrap();
+                if let Some(out) = destination.buffer(outputs, frames) {
+                    source.sends[index]
+                        .fader
+                        .add(&source.samples[..frames], out);
+                }
+            }
         }
-        // Missing workers and unassigned sends follow the same audio clock.
-        for send in self.mixer.sends.iter_mut().flatten() {
-            send.finish();
+        if let Some(samples) = console {
+            route(&mixer.console, samples, channels, outputs);
         }
-        for master in &mut self.mixer.masters {
-            master.finish();
+        for output in outputs {
+            if let Some(bus) = output.bus {
+                channels[bus.index].master.apply(output.samples);
+            }
         }
+        mixer.finish();
         report
     }
 }

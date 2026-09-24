@@ -223,3 +223,13 @@ fn mismatched_buffers_clear_both_outputs_before_consuming_tickets() {
     assert_eq!(main, piano);
     assert_eq!(monitor, piano);
 }
+
+#[test]
+fn overflow_on_one_path_cannot_turn_a_muted_master_into_nan() {
+    let mut e = rack();
+    e.set_master_mute(MONITOR, true);
+    let piano = [[f32::MAX, 0.25]];
+    let (main, monitor) = render(&mut e, piano, [[f32::MAX, 0.5]]);
+    assert_eq!(main, piano);
+    assert_eq!(monitor, [[0.0; 2]]);
+}
