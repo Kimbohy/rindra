@@ -207,11 +207,14 @@ mod tests {
                     0,
                     Sound::Plugin(Some(Box::new(remote))),
                     Velocity::default(),
-                    0.5,
                 )
             })
             .collect();
-        let mut player = Player::prepare(48000, vec![reader], Arc::default(), layers, 8).unwrap();
+        let routing = crate::audio::play::mix::Mix::stereo([-6.0206; 2])
+            .resolve(2, "main")
+            .unwrap();
+        let mut player =
+            Player::prepare(48000, vec![reader], Arc::default(), layers, 8, &routing).unwrap();
         let mut recovery = Recovery::attach(&mut player);
         let (new, mut replacement) = simulated(8);
         let mut endpoint = Some(Box::new(new));
@@ -259,7 +262,7 @@ mod tests {
                     .unwrap();
             }
             if i > 0 {
-                assert_eq!(&player.main[..8], &[[0.1; 2]; 8]);
+                assert_eq!(&player.stereo[..8], &[[0.1; 2]; 8]);
             }
         }
     }

@@ -5,7 +5,8 @@ use std::time::Duration;
 fn setup() -> (Player, midi::Writer, midi::Writer) {
     let (a, first) = midi::pipe();
     let (b, second) = midi::pipe();
-    let player = Player::new(48000, vec![first, second], Arc::default()).unwrap();
+    let routing = mix::Mix::stereo([0.0, 0.0]).resolve(2, "main").unwrap();
+    let player = Player::new(48000, vec![first, second], Arc::default(), &routing).unwrap();
     (player, a, b)
 }
 
@@ -206,16 +207,18 @@ fn stalled_layer_cannot_stop_or_retime_a_healthy_layer_on_the_same_input() {
     let (stalled, _unresponsive) = crate::plugins::live::simulated(8);
     let instruments = vec![live, stalled]
         .into_iter()
-        .map(|r| {
-            Instrument::new(
-                0,
-                Sound::Plugin(Some(Box::new(r))),
-                Velocity::default(),
-                0.5,
-            )
-        })
+        .map(|r| Instrument::new(0, Sound::Plugin(Some(Box::new(r))), Velocity::default()))
         .collect();
-    let mut player = Player::prepare(48000, vec![reader], Arc::default(), instruments, 8).unwrap();
+    let routing = mix::Mix::stereo([-6.0206; 2]).resolve(2, "main").unwrap();
+    let mut player = Player::prepare(
+        48000,
+        vec![reader],
+        Arc::default(),
+        instruments,
+        8,
+        &routing,
+    )
+    .unwrap();
     let now = Instant::now();
     let mut output = [0.0; 16];
     for index in 0..20 {
@@ -248,18 +251,26 @@ fn stereo_playback_uses_only_the_rack_main_levels() {
     let (_source, reader) = midi::pipe();
     let (piano, mut first) = crate::plugins::live::simulated(4);
     let (pad, mut second) = crate::plugins::live::simulated(4);
-    let instruments = [(piano, 0.5), (pad, 0.25)]
+    let instruments = [piano, pad]
         .into_iter()
-        .map(|(remote, gain)| {
+        .map(|remote| {
             Instrument::new(
                 0,
                 Sound::Plugin(Some(Box::new(remote))),
                 Velocity::default(),
-                gain,
             )
         })
         .collect();
-    let mut player = Player::prepare(48000, vec![reader], Arc::default(), instruments, 4).unwrap();
+    let routing = mix::Mix::stereo([-12.0, -18.0]).resolve(2, "main").unwrap();
+    let mut player = Player::prepare(
+        48000,
+        vec![reader],
+        Arc::default(),
+        instruments,
+        4,
+        &routing,
+    )
+    .unwrap();
     assert!(player.engine.set_send_mute(0, Bus::MONITOR, true));
     let now = Instant::now();
     let mut data = [9.0f32; 8];
@@ -274,5 +285,9 @@ fn stereo_playback_uses_only_the_rack_main_levels() {
             .unwrap();
     }
     player.render(&mut data, now);
-    assert_eq!(data.as_chunks::<2>().0, &[[0.09375, 0.0625]; 4]);
+    // Use the original player conversion for a sample-for-sample comparison.
+    let piano = 10.0f32.powf(-12.0 / 20.0);
+    let pad = 10.0f32.powf(-18.0 / 20.0);
+    let expected = [0.25 * piano - 0.125 * pad, -0.125 * piano + 0.5 * pad];
+    assert_eq!(data.as_chunks::<2>().0, &[expected; 4]);
 }

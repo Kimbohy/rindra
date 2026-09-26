@@ -58,10 +58,11 @@ fn private_vst3_performance() {
     assert!(output.any(|line| line.unwrap().starts_with("Saved rack")));
     writeln!(console, "quit").unwrap();
     assert!(original.wait().unwrap().success());
-    let layers = super::rack::load(&path).unwrap();
+    let (layers, mix) = super::rack::load(&path).unwrap();
     assert_eq!(layers.len(), 3);
     assert_eq!(layers[0].velocity, [80, 127]);
-    assert_eq!((layers[1].gain_db, layers[1].input), (-24.0, 1));
+    assert_eq!(layers[1].input, 1);
+    assert_eq!(mix, super::mix::Mix::stereo([-18.0, -24.0, -24.0]));
 
     let mut child = Command::new(binary)
         .args(["play", "pipewire:rindra-test-sink", &a, &b, "--rack"])

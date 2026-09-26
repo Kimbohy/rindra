@@ -1,4 +1,5 @@
 //! Route each input to one or more independent instruments.
+mod mix;
 mod options;
 mod rack;
 mod recovery;
@@ -10,7 +11,8 @@ use crate::plugins::live::{Catalog, Process, Remote};
 use cpal::{FromSample, SizedSample};
 use rindra_core::Velocity;
 use rindra_core::{
-    AudioBlock, Command, Connection, Engine, Layer, Limits, Scene, Source, Ticket, Timed,
+    AudioBlock, Bus, BusOutput, Command, Connection, Engine, Layer, Limits, Scene, Source, Ticket,
+    Timed,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI8, Ordering};
@@ -74,6 +76,7 @@ impl Controls {
 pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     let mut options = options::Options::parse(args)?;
     let endpoint = stream::prepare(id, options.frames)?;
+    println!("Stereo output · {}", options.listen);
     let rate = endpoint.config.sample_rate;
     let mut processes = Vec::new();
     let mut layers = Vec::new();
@@ -94,7 +97,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             };
             let remote = match start() {
                 Ok((process, remote)) => {
-                    println!("  Input {} · {} dB", spec.input + 1, spec.gain_db);
+                    println!("  Input {}", spec.input + 1);
                     processes.push(Some(process));
                     Some(Box::new(remote))
                 }
@@ -108,7 +111,6 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                 spec.input,
                 Sound::Plugin(remote),
                 spec.mapping(),
-                10.0f32.powf(spec.gain_db / 20.0),
             ));
         }
         if catalog.is_none() && processes.iter().all(Option::is_none) {
@@ -118,7 +120,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     let (mut inputs, readers) = Inputs::open(options.ids)?;
     let controls = Arc::new(Controls::default());
     let mut player = if layers.is_empty() {
-        Player::new(rate, readers, controls.clone())?
+        Player::new(rate, readers, controls.clone(), &options.routing)?
     } else {
         Player::prepare(
             rate,
@@ -126,6 +128,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             controls.clone(),
             layers,
             options.frames.unwrap() as usize,
+            &options.routing,
         )?
     };
     let mut recovery = recovery::Recovery::attach(&mut player);
@@ -156,7 +159,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                         eprintln!("{e}");
                     }
                 }
-                Action::Save(path) => writer.start(path, &options.layers),
+                Action::Save(path) => writer.start(path, &options.layers, &options.mix),
             }
         }
         Ok(quit)
@@ -177,19 +180,17 @@ enum Sound {
 struct Instrument {
     input: usize,
     sound: Sound,
-    gain: f32,
     velocity: Velocity,
     samples: Vec<[f32; 2]>,
     ticket: Option<Ticket>,
 }
 
 impl Instrument {
-    fn new(input: usize, sound: Sound, velocity: Velocity, gain: f32) -> Self {
+    fn new(input: usize, sound: Sound, velocity: Velocity) -> Self {
         Self {
             input,
             sound,
             velocity,
-            gain,
             samples: vec![[0.0; 2]; MAX_FRAMES],
             ticket: None,
         }
@@ -204,24 +205,29 @@ struct Player {
     max_frames: usize,
     instruments: Vec<Instrument>,
     events: Vec<Timed>,
-    main: Vec<[f32; 2]>,
+    output: Bus,
+    stereo: Vec<[f32; 2]>,
     discard_through: Option<Instant>,
     recovery: Option<recovery::Port>,
 }
 
 impl Player {
-    fn new(rate: u32, readers: Vec<Reader>, controls: Arc<Controls>) -> Result<Self, String> {
+    fn new(
+        rate: u32,
+        readers: Vec<Reader>,
+        controls: Arc<Controls>,
+        routing: &mix::Routing,
+    ) -> Result<Self, String> {
         let instruments = (0..readers.len())
             .map(|input| {
                 Instrument::new(
                     input,
                     Sound::Sine(Box::new(Synth::new(rate))),
                     Velocity::default(),
-                    1.0,
                 )
             })
             .collect();
-        Self::prepare(rate, readers, controls, instruments, MAX_FRAMES)
+        Self::prepare(rate, readers, controls, instruments, MAX_FRAMES, routing)
     }
 
     fn prepare(
@@ -230,6 +236,7 @@ impl Player {
         controls: Arc<Controls>,
         instruments: Vec<Instrument>,
         max_frames: usize,
+        routing: &mix::Routing,
     ) -> Result<Self, String> {
         let count = readers.len();
         let mut layers = Vec::new();
@@ -252,11 +259,7 @@ impl Player {
             vec![Scene { layers }],
             Limits::default(),
         )?;
-        for (index, instrument) in instruments.iter().enumerate() {
-            if !engine.set_gain(index, instrument.gain) {
-                return Err("Invalid instrument level.".into());
-            }
-        }
+        routing.prepare(&mut engine, max_frames)?;
         let mut keyboards = Vec::with_capacity(count);
         for (input, reader) in readers.into_iter().enumerate() {
             keyboards.push(Keyboard {
@@ -273,7 +276,8 @@ impl Player {
             engine,
             instruments,
             events: Vec::with_capacity(1 + count * (midi::CAPACITY + 1)),
-            main: vec![[0.0; 2]; MAX_FRAMES],
+            output: routing.output,
+            stereo: vec![[0.0; 2]; max_frames],
             discard_through: None,
             recovery: None,
         })
@@ -385,8 +389,16 @@ impl Player {
                 samples: &i.samples[..frames],
             })
         });
-        self.engine
-            .mix_iter(start, blocks, &mut self.main[..frames]);
+        self.engine.mix_outputs(
+            start,
+            blocks,
+            frames,
+            None,
+            &mut [BusOutput {
+                bus: Some(self.output),
+                samples: &mut self.stereo[..frames],
+            }],
+        )?;
         self.apply_replacement();
         Ok(())
     }
@@ -407,7 +419,7 @@ impl Render for Player {
             self.controls.failed.store(true, Ordering::Release);
             return;
         }
-        for (out, sample) in data.as_chunks_mut::<2>().0.iter_mut().zip(&self.main) {
+        for (out, sample) in data.as_chunks_mut::<2>().0.iter_mut().zip(&self.stereo) {
             for (value, &amplitude) in out.iter_mut().zip(sample) {
                 *value = T::from_sample(amplitude.clamp(-0.25, 0.25));
             }

@@ -19,6 +19,7 @@ fn run(args: &[String]) -> Result<(), String> {
             {
                 println!("  rindra play OUTPUT INPUT [INPUT ...] [--frames N] [--vst3 BUNDLE ...]");
                 println!("  rindra play OUTPUT INPUT [INPUT ...] --rack FILE.rindra [--plugins PATH ...]");
+                println!("      Choose one stereo feed with --mix NAME (default main).");
                 println!("      Save a new rack during playback with save FILE.rindra.");
                 println!("      With no plugins, play the sine instrument. Repeat --vst3 for layers.");
                 println!("      Per layer · --class ID  --preset FILE.vstpreset  --input N  --gain DB  --velocity MIN MAX");

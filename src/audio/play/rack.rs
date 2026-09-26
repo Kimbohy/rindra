@@ -1,6 +1,6 @@
 //! Immutable rack snapshots. No hardware identifiers, paths or live MIDI.
 //! A saved document cannot direct the host to load a particular executable.
-use super::options::Spec;
+use super::{mix::Mix, options::Spec};
 use crate::plugins::live::{Plugin, Snapshot};
 use rindra_protocol::{Class, MAX_STATE, valid_id};
 use rusqlite::{Connection, OpenFlags, limits::Limit, params};
@@ -12,7 +12,7 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -20,7 +20,9 @@ const MAX_MANIFEST: usize = 1024 * 1024;
 #[serde(deny_unknown_fields)]
 struct Layer {
     input: usize,
-    gain_db: f32,
+    // Schema 1 kept a single Main gain on each layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gain_db: Option<f32>,
     velocity: [u8; 2],
     class: Class,
     captured_at: u64,
@@ -32,9 +34,10 @@ struct Layer {
 struct Manifest {
     encoding: String,
     layers: Vec<Layer>,
+    mix: Option<Mix>,
 }
 
-pub(super) fn save(path: &Path, specs: &[Spec]) -> Result<()> {
+pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
     if !path
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("rindra"))
@@ -72,7 +75,7 @@ pub(super) fn save(path: &Path, specs: &[Spec]) -> Result<()> {
         )?;
         layers.push(Layer {
             input: spec.input,
-            gain_db: spec.gain_db,
+            gain_db: None,
             velocity: spec.velocity,
             class: snap.class.clone(),
             captured_at: snap.captured_at,
@@ -82,7 +85,11 @@ pub(super) fn save(path: &Path, specs: &[Spec]) -> Result<()> {
     let bytes = serde_json::to_vec(&Manifest {
         encoding: ENCODING.into(),
         layers,
+        mix: Some(mix.clone()),
     })?;
+    if bytes.len() > MAX_MANIFEST {
+        return Err("Rack settings exceed 1 MiB.".into());
+    }
     tx.execute(
         "INSERT INTO rack VALUES(1,?,?)",
         params![bytes, &Sha256::digest(&bytes)[..]],
@@ -91,13 +98,11 @@ pub(super) fn save(path: &Path, specs: &[Spec]) -> Result<()> {
     drop(db);
     // Reopen the closed database before publication. Never replace a file
     // another process created during verification.
-    let restored = load(tmp.path())?;
-    if restored.len() != specs.len()
+    let (restored, saved_mix) = load(tmp.path())?;
+    if &saved_mix != mix
+        || restored.len() != specs.len()
         || restored.iter().zip(specs).any(|(a, b)| {
-            a.input != b.input
-                || a.gain_db != b.gain_db
-                || a.velocity != b.velocity
-                || a.plugin.snapshot != b.plugin.snapshot
+            a.input != b.input || a.velocity != b.velocity || a.plugin.snapshot != b.plugin.snapshot
         })
     {
         return Err("Rack verification failed.".into());
@@ -106,13 +111,14 @@ pub(super) fn save(path: &Path, specs: &[Spec]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn load(path: &Path) -> Result<Vec<Spec>> {
+pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, (MAX_STATE + 4096) as i32)?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
     let tx = db.transaction()?;
+    let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?;
     if tx.query_row("PRAGMA application_id", [], |r| r.get::<_, i32>(0))? != APP
-        || tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))? != VERSION
+        || !matches!(version, 1 | VERSION)
     {
         return Err("Unsupported Rindra rack or schema version.".into());
     }
@@ -127,15 +133,25 @@ pub(super) fn load(path: &Path) -> Result<Vec<Spec>> {
     if rack.encoding != ENCODING || !(1..=16).contains(&rack.layers.len()) {
         return Err("Unsupported state format or layer count.".into());
     }
+    let mix = match (version, rack.mix) {
+        (1, None) => {
+            let gains = rack
+                .layers
+                .iter()
+                .map(|layer| layer.gain_db)
+                .collect::<Option<Vec<_>>>()
+                .ok_or("Missing schema 1 gain.")?;
+            Mix::stereo(gains)
+        }
+        (VERSION, Some(mix)) if rack.layers.iter().all(|layer| layer.gain_db.is_none()) => mix,
+        _ => return Err("Rack mixer does not match the schema version.".into()),
+    };
+    mix.resolve(rack.layers.len(), "main")?;
     let mut specs = vec![];
     let mut states = std::collections::HashMap::<_, Arc<[u8]>>::new();
     for layer in rack.layers {
-        if !valid_id(&layer.class.id)
-            || layer.input >= 16
-            || !(-60.0..=0.0).contains(&layer.gain_db)
-            || !Spec::valid_range(layer.velocity)
-        {
-            return Err("Invalid plugin identity, input, gain or velocity range.".into());
+        if !valid_id(&layer.class.id) || layer.input >= 16 || !Spec::valid_range(layer.velocity) {
+            return Err("Invalid plugin identity, input or velocity range.".into());
         }
         let bytes = match states.entry(layer.state) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
@@ -155,7 +171,6 @@ pub(super) fn load(path: &Path) -> Result<Vec<Spec>> {
         };
         specs.push(Spec {
             input: layer.input,
-            gain_db: layer.gain_db,
             velocity: layer.velocity,
             plugin: Plugin {
                 snapshot: Some(Snapshot {
@@ -171,7 +186,7 @@ pub(super) fn load(path: &Path) -> Result<Vec<Spec>> {
     if (0..count).any(|i| !specs.iter().any(|s| s.input == i)) {
         return Err("Rack keyboard assignments are incomplete.".into());
     }
-    Ok(specs)
+    Ok((specs, mix))
 }
 
 /// Only one write at a time. Drain an accepted save on shutdown.
@@ -179,15 +194,16 @@ pub(super) fn load(path: &Path) -> Result<Vec<Spec>> {
 pub(super) struct Writer(Option<std::thread::JoinHandle<()>>);
 
 impl Writer {
-    pub fn start(&mut self, path: std::path::PathBuf, layers: &[Spec]) {
+    pub fn start(&mut self, path: std::path::PathBuf, layers: &[Spec], mix: &Mix) {
         if self.0.as_ref().is_some_and(|job| !job.is_finished()) {
             eprintln!("A save is still running. Try again when it finishes.");
             return;
         }
         let specs = layers.to_vec();
+        let mix = mix.clone();
         match std::thread::Builder::new()
             .name("Rindra save".into())
-            .spawn(move || match save(&path, &specs) {
+            .spawn(move || match save(&path, &specs, &mix) {
                 Ok(()) => println!("Saved rack · {}", path.display()),
                 Err(e) => eprintln!("Cannot save {} · {e}", path.display()),
             }) {
@@ -213,7 +229,6 @@ mod tests {
     fn fixture() -> Spec {
         Spec {
             input: 0,
-            gain_db: -9.5,
             velocity: [32, 99],
             plugin: Plugin {
                 path: "private/path.vst3".into(),
@@ -241,11 +256,10 @@ mod tests {
         let first = fixture();
         let second = Spec {
             input: 1,
-            gain_db: -21.0,
             velocity: [1, 127],
             ..first.clone()
         };
-        save(&path, &[first.clone(), second]).unwrap();
+        save(&path, &[first.clone(), second], &Mix::stereo([-9.5, -21.0])).unwrap();
         let db = Connection::open(&path).unwrap();
         assert_eq!(
             db.query_row("SELECT count(*) FROM patches", [], |r| r.get::<_, u32>(0))
@@ -268,12 +282,13 @@ mod tests {
         args.insert(0, "keyboard".into());
         let options = Options::parse(&args).unwrap();
         let copy = dir.path().join("copy.rindra");
-        save(&copy, &options.layers).unwrap();
-        let restored = load(&copy).unwrap();
+        save(&copy, &options.layers, &options.mix).unwrap();
+        let (restored, mix) = load(&copy).unwrap();
         assert_eq!(restored.len(), 2);
         assert_eq!(restored[0].plugin.snapshot, first.plugin.snapshot);
         assert_eq!(restored[1].plugin.snapshot, first.plugin.snapshot);
-        assert_eq!((restored[1].input, restored[1].gain_db), (1, -21.0));
+        assert_eq!(restored[1].input, 1);
+        assert_eq!(mix, Mix::stereo([-9.5, -21.0]));
         assert_eq!(restored[0].mapping().map(31), None);
         assert_eq!(restored[1].mapping().map(31), Some(31));
         assert!(restored[0].plugin.path.as_os_str().is_empty());
@@ -286,10 +301,10 @@ mod tests {
         let path = dir.path().join("test.rindra");
         let mut unresolved = fixture();
         unresolved.plugin.snapshot = None;
-        assert!(save(&path, &[fixture(), unresolved]).is_err());
+        assert!(save(&path, &[fixture(), unresolved], &Mix::stereo([-9.5, -9.5])).is_err());
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
         std::fs::write(&path, b"keep").unwrap();
-        assert!(save(&path, &[fixture()]).is_err());
+        assert!(save(&path, &[fixture()], &Mix::stereo([-9.5])).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"keep");
         assert!(load(&path).is_err());
     }
@@ -302,19 +317,18 @@ mod tests {
             "UPDATE rack SET manifest=x'ff'",
             "UPDATE patches SET data=x'ff'",
             "DELETE FROM patches",
-            "PRAGMA user_version=2",
+            "PRAGMA user_version=1",
+            "PRAGMA user_version=3",
             "PRAGMA application_id=0",
         ] {
-            save(&path, &[fixture()]).unwrap();
+            save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
             Connection::open(&path).unwrap().execute_batch(sql).unwrap();
             assert!(load(&path).is_err(), "{sql}");
             std::fs::remove_file(&path).unwrap();
         }
+        assert!(save(&path, &[fixture()], &Mix::stereo([1.0])).is_err());
+        assert!(!path.exists());
         for invalid in [
-            Spec {
-                gain_db: 1.0,
-                ..fixture()
-            },
             Spec {
                 input: 16,
                 ..fixture()
@@ -324,8 +338,92 @@ mod tests {
                 ..fixture()
             },
         ] {
-            assert!(save(&path, &[invalid]).is_err());
+            assert!(save(&path, &[invalid], &Mix::stereo([-9.5])).is_err());
             assert!(!path.exists());
         }
+    }
+
+    fn rewrite(path: &Path, version: i32, edit: impl FnOnce(&mut serde_json::Value)) {
+        let db = Connection::open(path).unwrap();
+        let bytes: Vec<u8> = db
+            .query_row("SELECT manifest FROM rack", [], |r| r.get(0))
+            .unwrap();
+        let mut manifest = serde_json::from_slice(&bytes).unwrap();
+        edit(&mut manifest);
+        let bytes = serde_json::to_vec(&manifest).unwrap();
+        db.execute(
+            "UPDATE rack SET manifest=?, hash=?",
+            params![bytes, &Sha256::digest(&bytes)[..]],
+        )
+        .unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+    }
+
+    #[test]
+    fn schema_one_opens_with_original_levels_and_upgrades_only_a_new_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("legacy.rindra");
+        let new = dir.path().join("updated.rindra");
+        save(&old, &[fixture(), fixture()], &Mix::stereo([0.0; 2])).unwrap();
+        rewrite(&old, 1, |manifest| {
+            manifest.as_object_mut().unwrap().remove("mix");
+            manifest["layers"][0]["gain_db"] = (-13.25).into();
+            manifest["layers"][1]["gain_db"] = (-60.0).into();
+        });
+        let original = std::fs::read(&old).unwrap();
+        let args = [
+            "keyboard".into(),
+            "--rack".into(),
+            old.to_str().unwrap().into(),
+            "--mix".into(),
+            "monitor".into(),
+        ];
+        let options = Options::parse(&args).unwrap();
+        assert_eq!(options.listen, "monitor");
+        assert_eq!(options.mix, Mix::stereo([-13.25, -60.0]));
+        save(&new, &options.layers, &options.mix).unwrap();
+        let reopened = [
+            "new-input".into(),
+            "--rack".into(),
+            new.to_str().unwrap().into(),
+        ];
+        let copy = Options::parse(&reopened).unwrap();
+        assert_eq!(copy.listen, "main");
+        assert_eq!(copy.mix, options.mix);
+        assert_eq!(copy.layers[1].plugin.snapshot, fixture().plugin.snapshot);
+        assert_eq!(std::fs::read(&old).unwrap(), original);
+        assert_eq!(
+            Connection::open(new)
+                .unwrap()
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
+                .unwrap(),
+            2
+        );
+        rewrite(&old, 1, |manifest| {
+            manifest["layers"][0]["gain_db"] = 1.into()
+        });
+        assert!(load(&old).is_err());
+    }
+
+    #[test]
+    fn valid_checksums_do_not_bypass_route_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unsafe.rindra");
+        save(&path, &[fixture()], &Mix::stereo([-20.0])).unwrap();
+        rewrite(&path, 2, |manifest| {
+            manifest["mix"]["sends"][0]["from"] = "return".into();
+            manifest["mix"]["sends"][0]["level"]["muted"] = true.into();
+        });
+        assert!(
+            load(&path)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("console return")
+        );
+        rewrite(&path, 2, |manifest| {
+            manifest.as_object_mut().unwrap().remove("mix");
+        });
+        assert!(load(&path).is_err());
     }
 }

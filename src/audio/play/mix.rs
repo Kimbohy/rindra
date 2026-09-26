@@ -1,0 +1,186 @@
+//! Portable logical routes. Only the controller owns names and decibel values.
+use rindra_core::{Bus, BusKind, Engine, MixPlan, MixSource};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Mix {
+    buses: Vec<NamedBus>,
+    sends: Vec<Send>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Group,
+    Output,
+    Monitor,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedBus {
+    name: String,
+    kind: Kind,
+    master: Level,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Send {
+    from: String,
+    to: String,
+    level: Level,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Level {
+    db: f32,
+    muted: bool,
+}
+
+impl Level {
+    fn linear(self) -> Result<f32, &'static str> {
+        if !(-60.0..=0.0).contains(&self.db) {
+            return Err("Mixer levels must be between −60 and 0 dB.");
+        }
+        Ok(10.0f32.powf(self.db / 20.0))
+    }
+}
+
+pub(super) struct Routing {
+    plan: MixPlan,
+    pub output: Bus,
+    changes: Vec<Change>,
+}
+
+#[derive(Clone, Copy)]
+struct Change {
+    source: Option<MixSource>,
+    bus: Bus,
+    gain: f32,
+    muted: bool,
+}
+
+impl Change {
+    fn apply(self, engine: &mut Engine) -> bool {
+        if let Some(source) = self.source {
+            engine.set_send_gain(source, self.bus, self.gain)
+                && engine.set_send_mute(source, self.bus, self.muted)
+        } else {
+            engine.set_master_gain(self.bus, self.gain)
+                && engine.set_master_mute(self.bus, self.muted)
+        }
+    }
+}
+
+impl Routing {
+    pub fn prepare(&self, engine: &mut Engine, frames: usize) -> Result<(), &'static str> {
+        engine.prepare_mixer(&self.plan, frames)?;
+        if !self.changes.iter().all(|c| c.apply(engine)) {
+            return Err("Invalid mixer control.");
+        }
+        Ok(())
+    }
+}
+
+impl Mix {
+    /// Seed both independent sends at the existing instrument level. Choosing
+    /// Monitor for the first time must not unexpectedly raise a quiet rack.
+    pub fn stereo(gains: impl IntoIterator<Item = f32>) -> Self {
+        let buses = [("main", Kind::Output), ("monitor", Kind::Monitor)]
+            .into_iter()
+            .map(|(name, kind)| NamedBus {
+                name: name.into(),
+                kind,
+                master: Level::default(),
+            })
+            .collect();
+        let mut sends = Vec::new();
+        for (i, db) in gains.into_iter().enumerate() {
+            for to in ["main", "monitor"] {
+                sends.push(Send {
+                    from: (i + 1).to_string(),
+                    to: to.into(),
+                    level: Level { db, muted: false },
+                });
+            }
+        }
+        Self { buses, sends }
+    }
+
+    /// Resolve names only during setup. The selected stereo feed is local
+    /// and deliberately absent from the serializable model.
+    pub fn resolve(&self, instruments: usize, listen: &str) -> Result<Routing, String> {
+        let mut plan = MixPlan::default();
+        let mut names = BTreeMap::new();
+        let mut changes = Vec::with_capacity(self.buses.len() + self.sends.len());
+        for spec in &self.buses {
+            let name = spec.name.as_str();
+            if !name.starts_with(char::is_alphabetic)
+                || !name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+                || name == "return"
+            {
+                return Err("Bus names must start with a letter and use letters, digits, - or _. The name return is reserved.".into());
+            }
+            let bus = match (name, spec.kind) {
+                ("main", Kind::Output) => Bus::MAIN,
+                ("monitor", Kind::Monitor) => Bus::MONITOR,
+                ("main" | "monitor", _) => return Err("Invalid main or monitor bus type.".into()),
+                (_, Kind::Group) => plan.add_bus(BusKind::Group),
+                (_, Kind::Monitor) => plan.add_bus(BusKind::Monitor),
+                (_, Kind::Output) => plan.add_bus(BusKind::Output),
+            };
+            if names.insert(name, bus).is_some() {
+                return Err(format!("Duplicate mixer bus {name}."));
+            }
+            if name == listen && spec.kind == Kind::Group {
+                return Err("Choose an output or monitor mix. A group is internal.".into());
+            }
+            changes.push(Change {
+                source: None,
+                bus,
+                gain: spec.master.linear()?,
+                muted: spec.master.muted,
+            });
+        }
+        if !names.contains_key("main") || !names.contains_key("monitor") {
+            return Err("A mixer needs both main and monitor buses.".into());
+        }
+        let lookup = |name: &str| names.get(name).copied().ok_or("Unknown mixer bus.");
+        let output = lookup(listen)?;
+        for send in &self.sends {
+            let source = match send.from.as_str() {
+                "return" => MixSource::ConsoleReturn,
+                s if s.starts_with(|c: char| c.is_ascii_digit()) => {
+                    let n = s
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=instruments).contains(n) && !s.starts_with('0'))
+                        .ok_or("Invalid mixer instrument number.")?;
+                    MixSource::Instrument(n - 1)
+                }
+                name => MixSource::Bus(lookup(name)?),
+            };
+            let bus = lookup(&send.to)?;
+            let gain = send.level.linear()?;
+            plan.send(source, bus, gain);
+            changes.push(Change {
+                source: Some(source),
+                bus,
+                gain,
+                muted: send.level.muted,
+            });
+        }
+        plan.validate(instruments)?;
+        Ok(Routing {
+            plan,
+            output,
+            changes,
+        })
+    }
+}

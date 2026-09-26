@@ -97,16 +97,19 @@ impl MixPlan {
         self.sends.push((source.into(), to, gain));
     }
 
-    fn compile(&self, instruments: usize, max_frames: usize) -> Result<Mixer, &'static str> {
-        if max_frames == 0 || max_frames > u32::MAX as usize {
-            return Err("invalid mixer block size");
-        }
+    /// Check a portable routing draft before opening devices or loading plugins.
+    /// This uses the same graph checks as preparation without reserving audio.
+    pub fn validate(&self, instruments: usize) -> Result<(), &'static str> {
+        self.compile(instruments).map(drop)
+    }
+
+    fn compile(&self, instruments: usize) -> Result<Mixer, &'static str> {
         let mut mixer = Mixer {
             inputs: vec![Vec::new(); instruments],
             console: Vec::new(),
             channels: self.buses.iter().copied().map(Channel::new).collect(),
             groups: Vec::new(),
-            max_frames,
+            max_frames: 0,
             interval: None,
         };
         let mut pending = vec![0usize; self.buses.len()];
@@ -170,13 +173,6 @@ impl MixPlan {
         if mixer.groups.len() != count {
             return Err("mixer routing cycle");
         }
-        for bus in &mixer.groups {
-            let samples = &mut mixer.channels[bus.index].samples;
-            samples
-                .try_reserve_exact(max_frames)
-                .map_err(|_| "cannot reserve mixer buffers")?;
-            samples.resize(max_frames, [0.0; 2]);
-        }
         Ok(mixer)
     }
 }
@@ -188,7 +184,19 @@ impl Engine {
         if self.sample() != 0 {
             return Err("prepare routing before playback");
         }
-        self.mixer = plan.compile(self.workers.len(), max_frames)?;
+        if max_frames == 0 || max_frames > u32::MAX as usize {
+            return Err("invalid mixer block size");
+        }
+        let mut mixer = plan.compile(self.workers.len())?;
+        mixer.max_frames = max_frames;
+        for bus in &mixer.groups {
+            let samples = &mut mixer.channels[bus.index].samples;
+            samples
+                .try_reserve_exact(max_frames)
+                .map_err(|_| "cannot reserve mixer buffers")?;
+            samples.resize(max_frames, [0.0; 2]);
+        }
+        self.mixer = mixer;
         Ok(())
     }
 }

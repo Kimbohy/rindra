@@ -1,3 +1,4 @@
+use super::mix::{Mix, Routing};
 use crate::plugins::live::Plugin;
 use rindra_core::{Curve, Velocity};
 use std::path::PathBuf;
@@ -7,13 +8,15 @@ pub(super) struct Options<'a> {
     pub frames: Option<u32>,
     pub layers: Vec<Spec>,
     pub roots: Vec<PathBuf>,
+    pub mix: Mix,
+    pub listen: String,
+    pub routing: Routing,
 }
 
 #[derive(Clone)]
 pub(super) struct Spec {
     pub plugin: Plugin,
     pub input: usize,
-    pub gain_db: f32,
     pub velocity: [u8; 2],
 }
 
@@ -47,6 +50,8 @@ impl<'a> Options<'a> {
         let mut roots = vec![];
         let mut frames = None;
         let mut layers = Vec::new();
+        let mut gains = Vec::new();
+        let mut listen = None;
         while let Some((flag, tail)) = rest.split_first() {
             let Some((value, tail)) = tail.split_first() else {
                 return Err(format!("Missing value for {flag}"));
@@ -66,15 +71,18 @@ impl<'a> Options<'a> {
                     rack = Some(PathBuf::from(value))
                 }
                 "--plugins" => roots.push(PathBuf::from(value)),
-                "--vst3" if layers.len() < 16 && rack.is_none() => layers.push(Spec {
-                    plugin: Plugin {
-                        path: value.into(),
-                        ..Default::default()
-                    },
-                    input: 0,
-                    gain_db: -18.0,
-                    velocity: [1, 127],
-                }),
+                "--mix" if listen.is_none() => listen = Some(value.clone()),
+                "--vst3" if layers.len() < 16 && rack.is_none() => {
+                    gains.push(-18.0);
+                    layers.push(Spec {
+                        plugin: Plugin {
+                            path: value.into(),
+                            ..Default::default()
+                        },
+                        input: 0,
+                        velocity: [1, 127],
+                    });
+                }
                 _ => {
                     let spec = layers
                         .last_mut()
@@ -95,7 +103,7 @@ impl<'a> Options<'a> {
                                 - 1
                         }
                         "--gain" => {
-                            spec.gain_db = value
+                            *gains.last_mut().unwrap() = value
                                 .parse()
                                 .ok()
                                 .filter(|n| (-60.0..=0.0).contains(n))
@@ -122,8 +130,9 @@ impl<'a> Options<'a> {
                 }
             }
         }
+        let mix;
         if let Some(path) = rack {
-            layers = super::rack::load(&path)
+            (layers, mix) = super::rack::load(&path)
                 .map_err(|e| format!("Cannot open {} · {e}", path.display()))?;
             let count = layers.iter().map(|s| s.input).max().unwrap() + 1;
             if ids.len() != count {
@@ -131,8 +140,14 @@ impl<'a> Options<'a> {
                     "This rack requires {count} distinct MIDI inputs in order."
                 ));
             }
-        } else if !roots.is_empty() {
-            return Err("Use --plugins with --rack.".into());
+        } else {
+            if !roots.is_empty() {
+                return Err("Use --plugins with --rack.".into());
+            }
+            if layers.is_empty() {
+                gains.resize(ids.len(), 0.0);
+            }
+            mix = Mix::stereo(gains);
         }
         if !layers.is_empty() {
             if (0..ids.len()).any(|i| !layers.iter().any(|s| s.input == i)) {
@@ -140,11 +155,21 @@ impl<'a> Options<'a> {
             }
             frames.get_or_insert(128);
         }
+        let listen = listen.unwrap_or_else(|| "main".into());
+        let instruments = if layers.is_empty() {
+            ids.len()
+        } else {
+            layers.len()
+        };
+        let routing = mix.resolve(instruments, &listen)?;
         Ok(Self {
             ids,
             frames,
             layers,
             roots,
+            mix,
+            listen,
+            routing,
         })
     }
 }
@@ -169,8 +194,8 @@ mod tests {
             Some(std::path::Path::new("Grand.vstpreset"))
         );
         assert!(bass.plugin.preset.is_none());
-        assert_eq!((piano.input, piano.gain_db), (0, -9.0));
-        assert_eq!((bass.input, bass.gain_db), (1, -18.0));
+        assert_eq!((piano.input, bass.input), (0, 1));
+        assert_eq!(options.mix, Mix::stereo([-9.0, -18.0]));
         assert_eq!(piano.mapping().map(49), None);
         assert_eq!(piano.mapping().map(50), Some(50));
         assert_eq!(bass.mapping().map(49), Some(49));
@@ -180,6 +205,8 @@ mod tests {
     fn rejects_ambiguous_routes_and_unsafe_levels() {
         for args in [
             "a a",
+            "a --mix missing",
+            "a --mix main --mix monitor",
             "a --plugins test",
             "a --rack x --vst3 A.vst3",
             "a --vst3 A.vst3 --rack x",
