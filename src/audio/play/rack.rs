@@ -426,4 +426,46 @@ mod tests {
         });
         assert!(load(&path).is_err());
     }
+
+    #[test]
+    fn save_captures_accepted_edits_and_custom_routes_without_the_local_output() {
+        use crate::audio::play::{Player, mix::Controller};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mix.rindra");
+        let args: Vec<_> = "keyboard --vst3 test.vst3 --bus group keys --bus monitor drummer \
+            --bus output recording --send 1 main off --send 1 keys -9.5 --send keys main 0 \
+            --send keys recording -12 --send 1 drummer -21 --send return drummer -18 \
+            --master drummer mute --mix drummer"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let mut options = Options::parse(&args).unwrap();
+        options.layers[0] = fixture();
+        let (_writer, reader) = crate::midi::pipe();
+        let mut player =
+            Player::new(48000, vec![reader], Arc::default(), &options.routing).unwrap();
+        let mut mixer = Controller::attach(&mut player);
+        mixer.command(&mut options, "send keys main -7.25").unwrap();
+        mixer
+            .command(&mut options, "master drummer unmute")
+            .unwrap();
+        mixer
+            .command(&mut options, "send return drummer mute")
+            .unwrap();
+        let accepted = options.mix.clone();
+        let mut writer = Writer::default();
+        writer.start(path.clone(), &options.layers, &options.mix);
+        mixer.command(&mut options, "master keys mute").unwrap();
+        drop(writer);
+        let args = [
+            "different".into(),
+            "--rack".into(),
+            path.to_str().unwrap().into(),
+        ];
+        let copy = Options::parse(&args).unwrap();
+        assert_eq!(copy.listen, "main");
+        assert_eq!(copy.mix, accepted);
+        assert_ne!(copy.mix, options.mix);
+        assert_eq!(copy.layers[0].plugin.snapshot, fixture().plugin.snapshot);
+    }
 }

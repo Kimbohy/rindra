@@ -1,0 +1,182 @@
+//! Resolve console edits on the control thread. The callback receives only
+//! fixed-size fader values, never a graph, string or hardware assignment.
+use super::{Change, Kind, Level, Mix, NamedBus, Send};
+use crate::audio::play::{Player, options::Options};
+use rindra_core::Engine;
+use rtrb::{Consumer, Producer, RingBuffer};
+
+pub(in crate::audio::play) enum Setup<'a> {
+    Bus(&'a str, &'a str),
+    Send(&'a str, &'a str, &'a str),
+    Master(&'a str, &'a str),
+}
+
+impl Level {
+    fn edited(mut self, value: &str) -> Result<Self, &'static str> {
+        match value {
+            "mute" => self.muted = true,
+            "unmute" => self.muted = false,
+            _ => {
+                self.db = value
+                    .parse()
+                    .map_err(|_| "Choose −60 to 0 dB, mute or unmute.")?;
+                self.linear()?;
+            }
+        }
+        Ok(self)
+    }
+}
+
+impl std::fmt::Display for Level {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} dB{}",
+            self.db,
+            if self.muted { " · muted" } else { "" }
+        )
+    }
+}
+
+impl Mix {
+    pub fn configure(&mut self, setup: Setup<'_>) -> Result<(), &'static str> {
+        match setup {
+            Setup::Bus(kind, name) => {
+                let kind = match kind {
+                    "group" => Kind::Group,
+                    "monitor" => Kind::Monitor,
+                    "output" => Kind::Output,
+                    _ => return Err("Use --bus group|monitor|output NAME."),
+                };
+                self.buses.push(NamedBus {
+                    name: name.into(),
+                    kind,
+                    master: Level::default(),
+                });
+            }
+            Setup::Master(bus, value) => {
+                let (_, level) = self.fader(None, bus)?;
+                *level = level.edited(value)?;
+            }
+            Setup::Send(from, to, value) => {
+                let index = self.sends.iter().position(|s| s.from == from && s.to == to);
+                if value == "off" {
+                    self.sends
+                        .remove(index.ok_or("Cannot remove an unknown send.")?);
+                } else if let Some(i) = index {
+                    self.sends[i].level = self.sends[i].level.edited(value)?;
+                } else {
+                    if matches!(value, "mute" | "unmute") {
+                        return Err("Give a new send a level in dB first.");
+                    }
+                    self.sends.push(Send {
+                        from: from.into(),
+                        to: to.into(),
+                        level: Level::default().edited(value)?,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Routing::changes follows this same fixed order, masters then sends.
+    fn fader(&mut self, from: Option<&str>, to: &str) -> Result<(usize, &mut Level), &'static str> {
+        if let Some(from) = from {
+            self.sends
+                .iter_mut()
+                .enumerate()
+                .find(|(_, s)| s.from == from && s.to == to)
+                .map(|(i, s)| (self.buses.len() + i, &mut s.level))
+                .ok_or("Unknown send. Add a route with --send before playback.")
+        } else {
+            self.buses
+                .iter_mut()
+                .enumerate()
+                .find(|(_, b)| b.name == to)
+                .map(|(i, b)| (i, &mut b.master))
+                .ok_or("Unknown bus. Type mix to list the available buses.")
+        }
+    }
+
+    pub fn show(&self, listen: &str) {
+        println!("Mixer · stereo output {listen}");
+        for b in &self.buses {
+            let role = match b.kind {
+                Kind::Group => "group",
+                Kind::Monitor => "private mix",
+                Kind::Output => "audience mix",
+            };
+            println!("  master {} · {} · {role}", b.name, b.master);
+        }
+        for s in &self.sends {
+            let status = if s.from == "return" {
+                " · capture unavailable"
+            } else {
+                ""
+            };
+            println!("  {} → {} · {}{status}", s.from, s.to, s.level);
+        }
+    }
+}
+
+pub(in crate::audio::play) struct Controller(Producer<Change>);
+pub(in crate::audio::play) struct Port(Consumer<Change>);
+
+impl Controller {
+    pub fn attach(player: &mut Player) -> Self {
+        let (tx, rx) = RingBuffer::new(32);
+        player.faders = Some(Port(rx));
+        Self(tx)
+    }
+
+    pub fn command(&mut self, options: &mut Options<'_>, line: &str) -> Result<(), &'static str> {
+        let parts: Vec<_> = line.split_whitespace().take(5).collect();
+        let (from, to, value) = match parts.as_slice() {
+            ["mix"] => {
+                options.mix.show(&options.listen);
+                return Ok(());
+            }
+            ["master", bus, value] => (None, *bus, *value),
+            ["send", from, to, value] => (Some(*from), *to, *value),
+            _ => {
+                return Err(
+                    "Use mix, master BUS DB|mute|unmute or send SOURCE BUS DB|mute|unmute.",
+                );
+            }
+        };
+        let (index, level) = options.mix.fader(from, to)?;
+        let next = level.edited(value)?;
+        let change = &mut options.routing.changes[index];
+        let update = Change {
+            gain: next.linear()?,
+            muted: next.muted,
+            ..*change
+        };
+        // A following save sees exactly the edits accepted by the queue.
+        self.0
+            .push(update)
+            .map_err(|_| "Mixer busy. Change skipped, try again.")?;
+        *change = update;
+        *level = next;
+        if let Some(from) = from {
+            println!("{from} → {to} · {next}");
+        } else {
+            println!("Master {to} · {next}");
+        }
+        Ok(())
+    }
+}
+
+impl Port {
+    pub fn apply(&mut self, engine: &mut Engine) -> Result<(), &'static str> {
+        // Snapshot the work budget even if new edits arrive during this block.
+        for _ in 0..self.0.slots() {
+            let change = self.0.pop().map_err(|_| "Missing mixer edit.")?;
+            if !change.apply(engine) {
+                return Err("Invalid mixer edit.");
+            }
+        }
+        Ok(())
+    }
+}

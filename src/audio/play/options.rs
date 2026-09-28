@@ -1,4 +1,4 @@
-use super::mix::{Mix, Routing};
+use super::mix::{Mix, Routing, Setup};
 use crate::plugins::live::Plugin;
 use rindra_core::{Curve, Velocity};
 use std::path::PathBuf;
@@ -52,6 +52,7 @@ impl<'a> Options<'a> {
         let mut layers = Vec::new();
         let mut gains = Vec::new();
         let mut listen = None;
+        let mut setup = Vec::new();
         while let Some((flag, tail)) = rest.split_first() {
             let Some((value, tail)) = tail.split_first() else {
                 return Err(format!("Missing value for {flag}"));
@@ -72,6 +73,24 @@ impl<'a> Options<'a> {
                 }
                 "--plugins" => roots.push(PathBuf::from(value)),
                 "--mix" if listen.is_none() => listen = Some(value.clone()),
+                "--bus" | "--master" => {
+                    let Some((arg, tail)) = rest.split_first() else {
+                        return Err(format!("Missing second argument for {flag}."));
+                    };
+                    rest = tail;
+                    setup.push(if flag == "--bus" {
+                        Setup::Bus(value, arg)
+                    } else {
+                        Setup::Master(value, arg)
+                    });
+                }
+                "--send" => {
+                    let [to, level, tail @ ..] = rest else {
+                        return Err("Use --send SOURCE BUS DB|mute|unmute|off.".into());
+                    };
+                    rest = tail;
+                    setup.push(Setup::Send(value, to, level));
+                }
                 "--vst3" if layers.len() < 16 && rack.is_none() => {
                     gains.push(-18.0);
                     layers.push(Spec {
@@ -130,7 +149,7 @@ impl<'a> Options<'a> {
                 }
             }
         }
-        let mix;
+        let mut mix;
         if let Some(path) = rack {
             (layers, mix) = super::rack::load(&path)
                 .map_err(|e| format!("Cannot open {} · {e}", path.display()))?;
@@ -154,6 +173,9 @@ impl<'a> Options<'a> {
                 return Err("Assign each listed keyboard to a layer with --input N.".into());
             }
             frames.get_or_insert(128);
+        }
+        for edit in setup {
+            mix.configure(edit)?;
         }
         let listen = listen.unwrap_or_else(|| "main".into());
         let instruments = if layers.is_empty() {
@@ -206,6 +228,26 @@ mod tests {
         for args in [
             "a a",
             "a --mix missing",
+            "a --bus group keys --mix keys",
+            "a --bus output main",
+            "a --bus monitor return",
+            "a --bus monitor 2",
+            "a --bus other room",
+            "a --bus group keys --send keys keys -10",
+            "a --bus group keys --send 1 keys 0 --send keys main 6",
+            "a --bus group keys --send return keys 0 --send keys main 0",
+            "a --send return main -60",
+            "a --send monitor main 0",
+            "a --send 1 missing 0",
+            "a --send 2 monitor 0",
+            "a --send 01 monitor 0",
+            "a --send 1 monitor NaN",
+            "a --send 1 monitor",
+            "a --master main -61",
+            "a --master monitor inf",
+            "a --master missing mute",
+            "a --send 1 main off --send 1 main off",
+            "a --send 1 main off --send 1 main unmute",
             "a --mix main --mix monitor",
             "a --plugins test",
             "a --rack x --vst3 A.vst3",

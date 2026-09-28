@@ -31,6 +31,7 @@ struct Controls {
 }
 
 enum Action {
+    Mixer(String),
     Save(PathBuf),
     Retry(usize),
 }
@@ -42,6 +43,15 @@ impl Controls {
             match line.trim() {
                 "quit" | "q" => break,
                 "panic" | "p" => self.panic.store(true, Ordering::Release),
+                cmd if matches!(
+                    cmd.split_whitespace().next(),
+                    Some("mix" | "master" | "send")
+                ) =>
+                {
+                    if actions.try_send(Action::Mixer(cmd.into())).is_err() {
+                        eprintln!("Busy. Mixer command skipped, try again.");
+                    }
+                }
                 cmd if cmd.starts_with("retry ") => match cmd[6..].trim().parse() {
                     Ok(number) => {
                         if actions.try_send(Action::Retry(number)).is_err() {
@@ -64,7 +74,7 @@ impl Controls {
                 {
                     Some(shift @ -48..=48) => self.transpose.store(shift, Ordering::Release),
                     _ => eprintln!(
-                        "Use panic, transpose -48 to 48, save FILE.rindra, retry N or quit."
+                        "Use mix, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N or quit."
                     ),
                 },
             }
@@ -76,7 +86,7 @@ impl Controls {
 pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     let mut options = options::Options::parse(args)?;
     let endpoint = stream::prepare(id, options.frames)?;
-    println!("Stereo output · {}", options.listen);
+    options.mix.show(&options.listen);
     let rate = endpoint.config.sample_rate;
     let mut processes = Vec::new();
     let mut layers = Vec::new();
@@ -132,6 +142,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         )?
     };
     let mut recovery = recovery::Recovery::attach(&mut player);
+    let mut faders = mix::Controller::attach(&mut player);
     let (actions, commands) = mpsc::sync_channel(8);
     let mut writer = rack::Writer::default();
     let console = controls.clone();
@@ -144,7 +155,9 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     } else {
         "VST3 instruments · save FILE.rindra · retry N"
     };
-    println!("{label} · type panic, transpose N or quit and press Enter");
+    println!(
+        "{label} · type mix, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
+    );
     stream::start(endpoint, player, |_| {
         if controls.failed.load(Ordering::Acquire) {
             return Err("Live render failed or callback exceeded the prepared size. Try a larger --frames value.".into());
@@ -154,6 +167,11 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         let quit = controls.quit.load(Ordering::Acquire);
         while let Ok(action) = commands.try_recv() {
             match action {
+                Action::Mixer(cmd) => {
+                    if let Err(error) = faders.command(&mut options, &cmd) {
+                        eprintln!("{error}");
+                    }
+                }
                 Action::Retry(number) => {
                     if let Err(e) = recovery.retry(number, &options, &processes, rate) {
                         eprintln!("{e}");
@@ -209,6 +227,7 @@ struct Player {
     stereo: Vec<[f32; 2]>,
     discard_through: Option<Instant>,
     recovery: Option<recovery::Port>,
+    faders: Option<mix::Port>,
 }
 
 impl Player {
@@ -280,6 +299,7 @@ impl Player {
             stereo: vec![[0.0; 2]; max_frames],
             discard_through: None,
             recovery: None,
+            faders: None,
         })
     }
 
@@ -345,6 +365,9 @@ impl Player {
 
     fn block(&mut self, now: Instant, frames: usize) -> Result<(), &'static str> {
         let start = self.engine.sample();
+        if let Some(faders) = &mut self.faders {
+            faders.apply(&mut self.engine)?;
+        }
         self.collect(now, frames);
         self.engine.process(frames as u32, &self.events)?;
         for (index, instrument) in self.instruments.iter_mut().enumerate() {

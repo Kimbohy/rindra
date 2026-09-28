@@ -1,4 +1,7 @@
 //! Portable logical routes. Only the controller owns names and decibel values.
+mod controls;
+
+pub(super) use controls::{Controller, Port, Setup};
 use rindra_core::{Bus, BusKind, Engine, MixPlan, MixSource};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

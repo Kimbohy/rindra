@@ -291,3 +291,105 @@ fn stereo_playback_uses_only_the_rack_main_levels() {
     let expected = [0.25 * piano - 0.125 * pad, -0.125 * piano + 0.5 * pad];
     assert_eq!(data.as_chunks::<2>().0, &[expected; 4]);
 }
+
+#[test]
+fn live_group_edits_ramp_at_the_boundary_and_preserve_muted_levels() {
+    let args: Vec<_> = "kb --vst3 piano.vst3 --gain 0 --bus group keys --send 1 main off \
+        --send 1 keys 0 --send keys main 0 --master monitor mute"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let mut options = options::Options::parse(&args).unwrap();
+    let (_input, reader) = midi::pipe();
+    let (remote, mut worker) = crate::plugins::live::simulated(4);
+    let instrument = Instrument::new(
+        0,
+        Sound::Plugin(Some(Box::new(remote))),
+        Velocity::default(),
+    );
+    let mut player = Player::prepare(
+        48000,
+        vec![reader],
+        Arc::default(),
+        vec![instrument],
+        4,
+        &options.routing,
+    )
+    .unwrap();
+    let mut mixer = mix::Controller::attach(&mut player);
+    let mut render = || {
+        let mut output = [0.0f32; 8];
+        player.render(&mut output, Instant::now());
+        worker
+            .step(|_, _, samples| {
+                samples.fill([0.125, -0.125]);
+                Ok(())
+            })
+            .unwrap();
+        std::array::from_fn::<_, 4, _>(|i| output[2 * i])
+    };
+    assert_eq!(render(), [0.0; 4]);
+    assert_eq!(render(), [0.125; 4]);
+    mixer.command(&mut options, "master keys mute").unwrap();
+    assert_eq!(render(), [0.09375, 0.0625, 0.03125, 0.0]);
+    mixer.command(&mut options, "master keys -20").unwrap();
+    assert_eq!(render(), [0.0; 4]);
+    mixer.command(&mut options, "master keys unmute").unwrap();
+    mixer
+        .command(&mut options, "master monitor unmute")
+        .unwrap();
+    mixer.command(&mut options, "send 1 monitor -30").unwrap();
+    let ramp = render();
+    assert!(ramp.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!((ramp[3] - 0.0125).abs() < 1e-6);
+    mixer.command(&mut options, "send 1 keys mute").unwrap();
+    assert_eq!(render()[3], 0.0);
+    mixer.command(&mut options, "send 1 keys -20").unwrap();
+    mixer.command(&mut options, "send 1 keys unmute").unwrap();
+    assert!((render()[3] - 0.00125).abs() < 1e-6);
+}
+
+#[test]
+fn selected_monitor_plays_alone_and_busy_or_invalid_controls_cannot_change_the_snapshot() {
+    let args: Vec<_> = "kb --bus monitor drummer --send 1 drummer -20 --mix drummer"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let mut options = options::Options::parse(&args).unwrap();
+    let (mut input, reader) = midi::pipe();
+    let mut player = Player::new(48000, vec![reader], Arc::default(), &options.routing).unwrap();
+    let mut mixer = mix::Controller::attach(&mut player);
+    let now = Instant::now();
+    input.capture(now - Duration::from_secs(1), &[0x90, 69, 127]);
+    let mut output = [0.0f32; 1024];
+    player.render(&mut output, now);
+    assert!((peak(&output) - 0.0025).abs() < 1e-6);
+
+    let original = options.mix.clone();
+    for cmd in [
+        "send 1 main NaN",
+        "send 1 drummer off",
+        "send 1 drummer 1",
+        "send 2 drummer mute",
+        "send return main 0",
+        "master missing mute",
+        "master drummer -3 extra",
+        "mix main",
+        "master main -61",
+    ] {
+        assert!(mixer.command(&mut options, cmd).is_err(), "{cmd}");
+    }
+    assert_eq!(options.mix, original);
+    for _ in 0..32 {
+        mixer.command(&mut options, "master main mute").unwrap();
+    }
+    let accepted = options.mix.clone();
+    assert!(mixer.command(&mut options, "master drummer mute").is_err());
+    assert_eq!(options.mix, accepted);
+    player.render(&mut output, now);
+    assert!((peak(&output) - 0.0025).abs() < 1e-6);
+    mixer.command(&mut options, "master drummer mute").unwrap();
+    player.render(&mut output, now);
+    player.render(&mut output, now);
+    assert_eq!(peak(&output), 0.0);
+}
