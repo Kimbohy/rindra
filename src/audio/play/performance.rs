@@ -40,6 +40,26 @@ fn private_vst3_performance() {
             "2",
             "--gain",
             "-24",
+            "--bus",
+            "group",
+            "upper",
+            "--send",
+            "2",
+            "main",
+            "off",
+            "--send",
+            "2",
+            "upper",
+            "-60",
+            "--send",
+            "upper",
+            "main",
+            "0",
+            "--master",
+            "upper",
+            "mute",
+            "--mix",
+            "monitor",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -54,6 +74,12 @@ fn private_vst3_performance() {
     }
     writeln!(console, "transpose 12").unwrap();
     std::thread::sleep(Duration::from_millis(100));
+    // The replacement can be heard on Main only if the edited group path
+    // survives save/reopen. Choosing Monitor must remain local to this launch.
+    writeln!(console, "send 2 upper -18").unwrap();
+    writeln!(console, "master upper -6").unwrap();
+    writeln!(console, "master upper unmute").unwrap();
+    writeln!(console, "master monitor mute").unwrap();
     writeln!(console, "save {}", path.display()).unwrap();
     assert!(output.any(|line| line.unwrap().starts_with("Saved rack")));
     writeln!(console, "quit").unwrap();
@@ -62,7 +88,19 @@ fn private_vst3_performance() {
     assert_eq!(layers.len(), 3);
     assert_eq!(layers[0].velocity, [80, 127]);
     assert_eq!(layers[1].input, 1);
-    assert_eq!(mix, super::mix::Mix::stereo([-18.0, -24.0, -24.0]));
+    use super::mix::Setup;
+    let mut expected = super::mix::Mix::stereo([-18.0, -24.0, -24.0]);
+    for edit in [
+        Setup::Bus("group", "upper"),
+        Setup::Send("2", "main", "off"),
+        Setup::Send("2", "upper", "-18"),
+        Setup::Send("upper", "main", "0"),
+        Setup::Master("upper", "-6"),
+        Setup::Master("monitor", "mute"),
+    ] {
+        expected.configure(edit).unwrap();
+    }
+    assert_eq!(mix, expected);
 
     let mut child = Command::new(binary)
         .args(["play", "pipewire:rindra-test-sink", &a, &b, "--rack"])

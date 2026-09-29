@@ -160,6 +160,22 @@ fn private_keyboard_performance() {
             &b,
             "--frames",
             "128",
+            "--bus",
+            "monitor",
+            "phones",
+            "--send",
+            "1",
+            "phones",
+            "0",
+            "--send",
+            "2",
+            "phones",
+            "0",
+            "--master",
+            "main",
+            "-20",
+            "--mix",
+            "phones",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -185,6 +201,13 @@ fn private_keyboard_performance() {
     pause(350);
     drop(first);
     pause(500);
+    writeln!(console, "send 2 phones -20").unwrap();
+    pause(300);
+    writeln!(console, "master phones mute").unwrap();
+    pause(300);
+    writeln!(console, "send 2 phones 0").unwrap();
+    writeln!(console, "master phones unmute").unwrap();
+    pause(300);
     writeln!(console, "panic").unwrap();
     pause(300);
     writeln!(console, "transpose 12").unwrap();

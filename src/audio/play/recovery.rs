@@ -190,7 +190,11 @@ impl Drop for Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{audio::play::Instrument, midi, plugins::live::simulated};
+    use crate::{
+        audio::play::{Instrument, mix::Controller},
+        midi,
+        plugins::live::simulated,
+    };
     use rindra_core::Velocity;
     use std::sync::Arc;
     use std::time::Instant;
@@ -210,11 +214,22 @@ mod tests {
                 )
             })
             .collect();
-        let routing = crate::audio::play::mix::Mix::stereo([-6.0206; 2])
-            .resolve(2, "main")
-            .unwrap();
-        let mut player =
-            Player::prepare(48000, vec![reader], Arc::default(), layers, 8, &routing).unwrap();
+        let args: Vec<_> = "kb --vst3 piano.vst3 --gain 0 --vst3 pad.vst3 \
+            --bus group keys --send 2 main off --send 2 keys -40 --send keys main 0"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let mut options = Options::parse(&args).unwrap();
+        let mut player = Player::prepare(
+            48000,
+            vec![reader],
+            Arc::default(),
+            layers,
+            8,
+            &options.routing,
+        )
+        .unwrap();
+        let mut mixer = Controller::attach(&mut player);
         let mut recovery = Recovery::attach(&mut player);
         let (new, mut replacement) = simulated(8);
         let mut endpoint = Some(Box::new(new));
@@ -227,6 +242,8 @@ mod tests {
                 input.capture(now, &[0x80, 60, 0]);
             }
             if i == 11 {
+                assert!(player.engine.skipped_layers().count() > 0);
+                mixer.command(&mut options, "send 2 keys -20").unwrap();
                 recovery
                     .requests
                     .push(Swap {
@@ -247,13 +264,14 @@ mod tests {
                     assert_eq!(t.generation, 0);
                     assert_eq!(t.start, i * 8);
                     assert_eq!(events.len(), usize::from(i == 1 || (11..=15).contains(&i)));
-                    audio.fill([0.2; 2]);
+                    audio.fill([0.1; 2]);
                     Ok(())
                 })
                 .unwrap();
             if i >= 12 {
                 replacement
-                    .step(|t, events, _| {
+                    .step(|t, events, audio| {
+                        audio.fill(if i == 14 { [0.5; 2] } else { [0.0; 2] });
                         assert!(t.generation > 0);
                         assert_eq!(t.start, i * 8);
                         assert_eq!(events.len(), usize::from(matches!(i, 14 | 15)));
@@ -262,7 +280,15 @@ mod tests {
                     .unwrap();
             }
             if i > 0 {
-                assert_eq!(&player.stereo[..8], &[[0.1; 2]; 8]);
+                // A fresh attack at 14 returns one block later through the
+                // send edited while the old generation was offline.
+                let expected = if i == 15 { 0.15 } else { 0.1 };
+                assert!(
+                    player.stereo[..8]
+                        .iter()
+                        .flatten()
+                        .all(|s| (s - expected).abs() < 1e-6)
+                );
             }
         }
     }

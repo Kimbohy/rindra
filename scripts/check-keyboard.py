@@ -31,6 +31,8 @@ def classify(window):
         return "both"
     if a4 < 0.001 and 0.024 < a5 < 0.026:
         return "A5"
+    if a4 < 0.001 and 0.0024 < a5 < 0.0026:
+        return "attenuated A5"
     if a4 < 0.001 and 0.012 < a5 < 0.013:
         return "soft A5"
     return "transition"
@@ -38,7 +40,10 @@ def classify(window):
 
 windows = (classify(left[i:i+size]) for i in range(0, len(left)-size+1, size))
 stable = [label for label, run in groupby(windows) if len(list(run)) >= 5]
-expected = ["silence", "A4", "both", "A5", "silence", "soft A5", "silence"]
+expected = [
+    "silence", "A4", "both", "A5", "attenuated A5", "silence", "A5",
+    "silence", "soft A5", "silence",
+]
 if stable != expected:
     sys.exit(f"Unexpected MIDI performance: {stable}")
-print("PASS sustain, overlap, unplug, panic, octave transpose, velocity and release")
+print("PASS monitor selection, live send and mute, sustain, overlap, unplug, panic, octave transpose, velocity and release")
