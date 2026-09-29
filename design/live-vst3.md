@@ -53,4 +53,8 @@ Three Debian runs at 48 kHz and 128 frames passed. No device xruns or over-budge
 
 Nekobi and Kars both passed the separate worker state round trip. The Nekobi preset test changed normalized Volume from 0.75 to 0.25, imported the preset, captured its state, removed the preset file and read 0.25 from a fresh instance. The DPF controller discovery and teardown warnings remain. A separate local two-layer check opened a saved rack with Kars missing, saved another copy, restored Kars to the search path and retried it. Both instruments started from the copy saved while Kars was unavailable.
 
+On 22 December the extended test at `058d455` routed instrument 2 to Main only through the `upper` group. While playing Monitor, the test set that send to −18 dB, set the group to −6 dB, unmuted the group and muted Monitor. The rack reopened on Main with the saved routing. The replacement instrument rejoined through the group on a fresh note. At 48 kHz and 128 frames, the recording covered 1,242 playback callbacks with a worst host render of 0.089 ms. There were no reported xruns, over-budget renders, near-silent frames during the hold or late callbacks from the survivor or replacement.
+
+A separate local check opened a copy of a schema 1 Nekobi and Kars rack, changed instrument 2's Monitor send to −34 dB and saved a new schema 2 file. Both patches reopened on Main. The patch hashes, instrument identities, input positions, velocity limits and Main levels matched the original. The original file stayed byte-for-byte identical.
+
 Windows x64 passed a Rust target check with the SQLite native build bypassed on Linux. Windows native compilation, linking and playback still need a Windows machine.

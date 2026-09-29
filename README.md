@@ -62,12 +62,40 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 | `--input N` | Number the input IDs in command order starting at 1. Assign every listed keyboard to at least one layer. | 1 |
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
 | `--preset FILE.vstpreset` | Import a matching VST3 preset before playback. | Plugin default |
-| `--gain DB` | Level from −60 to 0 dB | −18 dB |
+| `--gain DB` | Initial Main and Monitor sends, from −60 to 0 dB | −18 dB |
 | `--velocity MIN MAX` | Inclusive attack range from 1 to 127 | 1 to 127 |
 
-VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. Main uses the first pair of the first active output bus or duplicates a mono output. Unavailable layers stay silent and keep their instrument numbers. A new rack needs at least one working instrument to start. An existing rack can open with every instrument offline. The player stays available for retries if the last running worker fails.
+VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. The mixer uses the first pair of the plugin's first active output bus or duplicates a mono output. Unavailable layers stay silent and keep their instrument numbers. A new rack needs at least one working instrument to start. An existing rack can open with every instrument offline. The player stays available for retries if the last running worker fails.
 
 See the [three-instrument test](design/live-vst3.md) for a reproducible Linux setup using virtual MIDI and audio, including simulated worker failures.
+
+### Mix instruments and monitors
+
+The stereo output plays one mix per launch. It defaults to `main`. Use `--mix monitor` to hear the independent monitor balance. You can edit both mixes while listening to either one. This example creates a headphone mix for the built-in sine instrument.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' \
+  --bus monitor phones --send 1 phones -12 --mix phones
+```
+
+Hold a note and type `send 1 phones -24`, then `master phones mute` and `master phones unmute`. Type `mix` to see which mix is playing and check all levels.
+
+To control two instruments together on Main, route them through a group. Removing their direct sends to Main avoids hearing each instrument twice. Their Monitor sends stay independent.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' \
+  --vst3 '/path/to/Piano.vst3' --vst3 '/path/to/Strings.vst3' \
+  --bus group keys --send 1 main off --send 2 main off \
+  --send 1 keys -12 --send 2 keys -18 --send keys main 0 \
+  --master keys -6 --send 2 monitor -24
+```
+
+Mixer setup options apply in order after Rindra creates or loads the rack.
+
+- `--bus` takes a type (`group`, `monitor` or `output`) and a unique name. Start with a letter and use letters, digits, hyphens or underscores. Names are case-sensitive. New buses have no sends.
+- `--send SOURCE BUS DB` adds a route or changes its level. Use instrument numbers starting at 1 in layer order (keyboard order for sine) or a group name. Each send has its own level. Use `off` to remove a route. The reserved source `return` can feed monitors only. Console capture is still pending.
+- `--master BUS DB` sets the level of the whole bus. For masters and sends, use −60 through 0 dB, or `mute` and `unmute` on existing controls. Changing a muted level leaves it muted.
+- `--mix NAME` selects an output or monitor for this launch. Groups feed other buses and cannot be selected directly.
 
 ### Save and reopen a rack
 
@@ -80,16 +108,21 @@ To reopen it, provide the local output and the same number of MIDI inputs in the
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position, gain and velocity range. Live transpose resets on open. Device IDs, buffer size and plugin locations stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
+The rack stores each prepared patch, input position and velocity range, plus all buses, sends, levels and mutes accepted before the save command. Rindra opens schema 1 racks by copying each instrument's old gain to independent Main and Monitor sends. Saving writes a new schema 2 file and leaves the original intact.
+
+Live transpose resets on open. Device IDs, buffer size, plugin locations and the `--mix` choice stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
 
 Rindra checks the class ID, vendor and version. A missing or ambiguous match stays offline. An offline layer keeps its saved patch when you save a copy. A new layer without a successful patch capture prevents saving the rack. Check the reported instrument, restore its bundle and retry it. An instrument that cannot capture state may still play. The preview captures patches during preparation and has no live editor, automatic drafts or overwrite command. See the [storage limits and verification](design/project-storage.md#implemented-rack-snapshots).
 
 ### During playback
 
-Type a command and press Enter.
+Type a command and press Enter. Live changes to existing sends and masters ramp over one audio block. Add or remove routes at startup.
 
 | Command | Result |
 |---|---|
+| `mix` | List the selected mix, bus masters, sends and mute states. |
+| `send 2 monitor -24` | Set instrument 2's Monitor send to −24 dB. A group name can replace the instrument number. |
+| `master main mute` | Silence Main. Use `master main unmute` to restore it. Both `send` and `master` accept a level, `mute` or `unmute`. |
 | `save FILE.rindra` | Write and verify a new VST3 rack in the background. |
 | `retry 2` | Reload offline instrument 2. Wait for the rejoin message and play a fresh note. Only one retry runs at a time. |
 | `transpose 2` | Raise new notes by two semitones. Use −48 through 48, or 0 to reset. Held keys keep their original releases. |
@@ -111,7 +144,7 @@ cargo test --locked --workspace
 
 The [example](crates/rindra-core/examples/first_session.rs) prints eight messages. Two simulated keyboards play C4. When the piano is transposed, its original release still goes to note 60. The next strike goes to 62. The bass keeps its own octave shift. This demonstration is silent.
 
-To check the [offline stereo mixer](design/audio-routing.md#offline-mixer-in-rindra-core), run `cargo test --locked -p rindra-core --test mixer --test buses`. The tests use simulated instruments, groups and a private console return. Live playback still sends only Main to one stereo pair.
+To check the [offline stereo mixer](design/audio-routing.md#offline-mixer-in-rindra-core), run `cargo test --locked -p rindra-core --test mixer --test buses`. The tests use simulated instruments, groups and a private console return.
 
 ## Check MIDI inputs without sound
 

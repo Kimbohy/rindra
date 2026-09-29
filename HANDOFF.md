@@ -1,10 +1,10 @@
 # Rindra development handoff
 
-Updated 22 December 2026. The **offline stereo mixer and routing graph** are complete. Next, **expose mixer controls in live playback and save logical routing**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
+Updated 22 December 2026. **Live mixer controls and saved routing** are complete for one stereo output. Next, **support independently addressable output pairs**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
 
 ## When the user says “continue”
 
-1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `254e027`.
+1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `058d455`.
 2. Read the [agreed direction and design index](design/conception.md#agreed-direction) and the detailed sections for the feature in progress. Keep confirmed decisions distinct from proposals, examples and test results. A later correction takes precedence over an earlier option.
 3. Start at the first unfinished item below. The user prefers autonomous progress on routine decisions and focused local commits after checks and staged review. Respect newer requests.
 4. Record new product decisions and corrections in the relevant design notes. Keep this file current with completed work, checks and the next action. Keep machine-specific files, personal racks and plugin binaries out of Git.
@@ -15,17 +15,17 @@ Read [audio routing](design/audio-routing.md), [audio engine](design/audio-engin
 
 - [x] **Offline mixer** (`62cfcff`). [Worker validation](crates/rindra-core/src/worker.rs) accepts each ticket once. [The mixer](crates/rindra-core/src/mixer.rs) splits the original stereo signal into independent sends, with one-block gain and mute ramps. [Strip tests](crates/rindra-core/tests/mixer.rs) and [player tests](src/audio/play/tests.rs) cover the split and stereo Main compatibility.
 - [x] **Custom routing** (`254e027`). [MixPlan](crates/rindra-core/src/mixer/plan.rs) prepares group buffers, validates routes and orders groups before playback. The private console return can feed only terminal monitors. [Bus tests](crates/rindra-core/tests/buses.rs) include cycles, unassigned mixes, role changes, Panic and stale intervals.
-- [ ] **Start here.** Expose mixer controls and persist logical routing with backward compatibility for schema 1. [Player::prepare and Player::block](src/audio/play/mod.rs) currently set only per-instrument Main levels and call `mix_iter` for one stereo pair. Read the [offline mixer contract](design/audio-routing.md#offline-mixer-in-rindra-core) and [rack storage](src/audio/play/rack.rs). Prepare custom routes before playback, apply level and mute edits at block boundaries and keep output assignments local. Verify old racks and isolated worker retries. Live console capture is still pending.
-- [ ] Support independently addressable output pairs. [Stream preparation](src/audio/stream.rs) and the current player assume exactly two channels. Test distinct virtual channels, device loss and explicit reassignment. Never merge a private mix into Main or silently switch devices. Multiple independently clocked devices need separate validation.
+- [x] **Live mixer and saved routing** (`9715b6b`, `79855f1`, `058d455`). [Mixer setup](src/audio/play/mix.rs) resolves named buses and sends before playback. [Controls](src/audio/play/mix/controls.rs) queue fader changes for block boundaries. Schema 2 saves logical routing. A local `--mix` choice selects one output or monitor per launch, defaulting to Main. [Recorded tests](design/live-vst3.md#rack-and-recovery-tests) include a saved group and worker retry.
+- [ ] **Start here.** Support independently addressable output pairs. Read the [live mixer contract](design/audio-routing.md#live-mixer-in-the-cli). [Stream preparation and callback timing](src/audio/stream.rs) assume two channels. [Player::block](src/audio/play/mod.rs) calls `mix_outputs` with one `BusOutput` and `Player::render` writes stereo pairs. Keep device assignments local. Test distinct virtual channels, device loss and explicit reassignment. Never merge a private mix into Main or silently switch devices. Multiple independently clocked devices and live console capture still need separate work.
 
 ## What exists
 
 | Area | Implementation and evidence |
 |---|---|
 | Musical core | [Rust engine](crates/rindra-core/src/engine.rs) and [tests](crates/rindra-core/tests) cover timed MIDI, scenes, held notes, sustain, velocity, transpose, controller pickup and worker generations. The live CLI uses one scene. |
-| Devices and live player | [CLI guide](README.md) and [PipeWire tests](design/pipewire-baseline.md). Multiple MIDI inputs, sine preview, native VST3 layers, per-layer gain and velocity ranges, one stereo output, transpose and Panic. |
+| Devices and live player | [CLI guide](README.md#mix-instruments-and-monitors) and [PipeWire tests](design/pipewire-baseline.md). Multiple MIDI inputs, sine preview, native VST3 layers, velocity ranges, groups, independent mixes, live sends and masters, one stereo output, transpose and Panic. |
 | Plugin isolation | [Scanner and probe](design/vst3-baseline.md), [live results](design/live-vst3.md) and [shared transport](crates/rindra-transport/src/lib.rs). One process per instance. Keep allocation, disk access, plugin calls and blocking waits out of the device callback. |
-| Rack files | [Schema 1](design/project-storage.md#implemented-rack-snapshots), [storage](src/audio/play/rack.rs) and [recovery](src/audio/play/recovery.rs). Capture at preparation, import presets, save a new verified SQLite file, reopen by class/vendor/version and retry one offline layer on fresh notes. No live patch editor, overwriting, drafts or revision history yet. |
+| Rack files | [Schema 2 with schema 1 import](design/project-storage.md#implemented-rack-snapshots), [storage](src/audio/play/rack.rs) and [recovery](src/audio/play/recovery.rs). Capture at preparation, import presets, save a new verified SQLite file, reopen by class/vendor/version and retry one offline layer on fresh notes. No live patch editor, overwriting, drafts or revision history yet. |
 
 ## Decisions to carry forward
 
@@ -59,7 +59,7 @@ cargo test --locked --release -p rindra-worker -- --ignored
 ./scripts/check-pipewire.sh --vst3
 ```
 
-The mixer changes passed formatting, Clippy, the release build and 77 workspace tests in each of debug and release on Debian. The five environment-specific tests also passed separately. The recorded PipeWire Main checks reported zero xruns and the healthy instrument had no gap during the Nekobi stall, exit and retry test. Earlier trials also restored Kars. The known DPF controller and teardown warnings remain.
+The live mixer changes passed formatting, Clippy, the release build and 82 workspace tests in each of debug and release on Debian. The five environment-specific tests also passed separately. Both recorded PipeWire checks reported zero xruns. A [custom monitor](design/pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) followed live gain and mute edits. The healthy instrument had no gap during the Nekobi stall, exit and retry test. A schema 1 copy reopened with Nekobi and Kars and preserved both patches and Main levels through a Monitor edit and schema 2 save. The known DPF controller and teardown warnings remain.
 
 A temporary allocator counter measured zero heap calls during 10,000 offline blocks with 15 simulated instruments, two groups, Main, two monitors and a console return. Physical keyboard latency, sustained stage loads and real multi-output hardware remain unmeasured. The 2.67 ms worker delay at 48 kHz and 128 frames is only part of total latency. A local two-layer example is at `.rindra-local/Keys.rindra`.
 

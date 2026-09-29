@@ -6,10 +6,12 @@
 
 ## Implemented rack snapshots
 
-The [command-line preview](../README.md#save-and-reopen-a-rack) implements one ordered rack. The remaining show, revision history, drafts, scene editing and migration features below are proposals.
+The [command-line preview](../README.md#save-and-reopen-a-rack) implements one ordered rack with a portable mixer. The remaining show, revision history, drafts and scene editing features below are proposals.
 
 - The [worker](../crates/rindra-worker/src/live.rs) imports an optional VST3 preset and captures the prepared patch on its main thread before receiving keyboard events. Restored workers use the original saved state. The preview has no patch edits during playback. The worker protocol limits each state frame to 16 MiB. A preset file is subject to the same size limit.
-- The [writer](../src/audio/play/rack.rs) uses bundled SQLite with application ID RNDR, schema 1 and a versioned vst3-host 0.12.0 state encoding. A SHA-256 checksum covers the ordered JSON manifest. The manifest records the class, capture time, input position, gain, velocity limits and SHA-256 of each binary patch. Identical state is stored once. Each layer still gets a separate worker.
+- The [writer](../src/audio/play/rack.rs) uses bundled SQLite with application ID RNDR, schema 2 and a versioned vst3-host 0.12.0 state encoding. A SHA-256 checksum covers the ordered JSON manifest. Each layer records the class, capture time, input position, velocity limits and SHA-256 of its binary patch. Identical state is stored once. Each layer still gets a separate worker.
+- The manifest's [mix](../src/audio/play/mix.rs) records bus names and roles, master levels, sends and mutes. The reader validates routing before plugin discovery. For schema 1 it copies each layer's gain to separate Main and Monitor sends in memory. This preserves the Main level and avoids raising the volume when Monitor is first selected. Saving always creates a new schema 2 file.
+- A save includes all mixer changes accepted before the command, even if the next audio block has yet to start. Later edits and rejected commands leave that snapshot unchanged. The selected stereo feed and hardware assignments stay local.
 - The manifest limit is 1 MiB and the layer limit is 16. Saving takes the prepared snapshots on a background thread, commits one transaction with synchronous EXTRA, closes the temporary database and reads it back. Only a verified copy can be published under a new filename. Checksums detect damage. They do not authenticate the author.
 - Opening validates the file before plugin discovery. Local search roots supply executable paths. Exact class ID, vendor and version matches are required. Offline instances retain their original state. A fresh, uncaptured layer blocks saving. Audio devices and keyboard IDs are chosen on each launch. Temporary transpose, held notes and pedal state stay out of the manifest.
 

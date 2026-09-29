@@ -4,7 +4,7 @@
 
 ## Offline mixer in rindra-core
 
-The [mixer](../crates/rindra-core/src/mixer.rs) splits each accepted stereo worker block before applying any send level. A new engine sends each instrument to Main and Monitor at unity. The existing player sets the Main sends from the rack and supplies only the Main buffer. The command line still has one stereo output, no external capture and no saved monitor settings.
+The [mixer](../crates/rindra-core/src/mixer.rs) splits each accepted stereo worker block before applying any send level. A new engine sends each instrument to Main and Monitor at unity until the caller prepares a custom layout.
 
 For a custom layout, start with [`MixPlan::default()`](../crates/rindra-core/src/mixer/plan.rs). This draft contains Main and Monitor with no connections. Add the desired groups, outputs, monitors and sends explicitly. Prepare it with `Engine::prepare_mixer` before the first interval. Preparation validates the endpoints, rejects duplicate sends and cycles, orders nested groups and reserves one stereo buffer per group for the chosen maximum frame count. A failed draft leaves the previous mixer intact.
 
@@ -14,6 +14,12 @@ For a custom layout, start with [`MixPlan::default()`](../crates/rindra-core/src
 - A `BusOutput` binds a logical mix to a caller-owned stereo buffer for the interval. An unassigned buffer is cleared. Omitting a bus keeps its controls available. Output bindings belong to the caller and never change the graph. Group handles and mismatched bus roles are rejected.
 
 Run `cargo test --locked -p rindra-core` for the [tested example](../crates/rindra-core/src/mixer/plan.rs), [strip and master tests](../crates/rindra-core/tests/mixer.rs) and [routing tests](../crates/rindra-core/tests/buses.rs). These use in-memory signals. Multi-output hardware and live console capture still need separate checks.
+
+## Live mixer in the CLI
+
+The [player](../src/audio/play/mod.rs) prepares a plan from the [rack](project-storage.md#implemented-rack-snapshots) and [startup options](../README.md#mix-instruments-and-monitors). New instruments have independent Main and Monitor sends at the same initial level. A custom send starts at the level given for that route. One `BusOutput` carries the selected mix to the stereo device. Each launch defaults to `main`. Unassigned mixes stay editable. The CLI accepts monitor-only return routes but has no live console capture.
+
+The [controller](../src/audio/play/mix/controls.rs) resolves names and converts dB to linear gain outside the audio callback. It queues up to 32 fixed-size edits and updates the in-memory rack only when the queue accepts an edit. At each block boundary the callback applies the edits waiting at that point. Routing changes require a new launch.
 
 ## Use the same project at home and on stage
 

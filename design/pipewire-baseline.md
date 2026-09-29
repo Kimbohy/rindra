@@ -46,7 +46,7 @@ cargo build --locked --release --features audio,midi
 ./scripts/check-pipewire.sh --play
 ```
 
-The [performance test](../src/audio/play/tests.rs) starts the actual CLI. Input 1 holds A4 with CC64 after key release. Input 2 adds A5 on channel 16. Removing input 1 leaves only A5. Panic silences both. Transposing by 12 semitones makes the next softer A4 on input 2 sound as A5. A zero-velocity Note On releases it.
+The [performance test](../src/audio/play/tests.rs) starts the actual CLI. Input 1 holds A4 with CC64 after key release. Input 2 adds A5 on channel 16. Removing input 1 leaves only A5. Panic silences the remaining sound. Transposing by 12 semitones makes the next softer A4 on input 2 sound as A5. A zero-velocity Note On releases it.
 
 The [recording check](../scripts/check-keyboard.py) examines 440 Hz and 880 Hz over 25 ms windows and requires the successive states to persist for at least 125 ms. It checks both channels, the quieter velocity and silence after Panic and release. Separate in-memory tests cover the same note on the same channel from different keyboards, queue overflow and sample offsets.
 
@@ -55,5 +55,7 @@ The [recording check](../scripts/check-keyboard.py) examines 440 Hz and 880 Hz o
 | 1 | 128 | 914 | 0.019 | 0 | 0 |
 | 2 | 128 | 914 | 0.026 | 0 | 0 |
 | 3 | 128 | 912 | 0.036 | 0 | 0 |
+
+On 22 December the extended test at `058d455` selected a custom monitor named `phones` and attenuated Main by 20 dB. After the unplug, lowering the monitor send by 20 dB reduced the held A5 to one tenth of its amplitude. Muting the monitor master produced silence. Restoring the send and unmuting brought A5 back before Panic. At 48 kHz and 128 frames, the run recorded 1,250 callbacks, a worst render of 0.082 ms, zero over-budget renders and zero reported xruns.
 
 The render measurement includes event collection, routing, synthesis, mixing and output conversion. The test does not measure physical key-to-sound latency, time to detect a device change, or performance with external plugins. A physical keyboard, sustain pedal and Windows 11 run remain pending.
