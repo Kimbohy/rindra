@@ -35,9 +35,9 @@ fn run(args: &[String]) -> Result<(), String> {
             #[cfg(feature = "audio")]
             {
                 println!("  rindra outputs                     List available audio outputs");
-                println!("  rindra check <ID> [--frames N] [--tone]");
+                println!("  rindra check <ID> [--frames N] [--tone] [--pair N]");
                 println!(
-                    "      Run a two-second silent stereo check. Add --tone for a quiet left/right test."
+                    "      Run a two-second silent check. Add --tone for a quiet left/right test on pair N (default 1)."
                 );
             }
             #[cfg(not(feature = "audio"))]

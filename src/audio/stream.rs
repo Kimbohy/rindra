@@ -1,4 +1,4 @@
-//! Shared stereo stream. Prepare all storage before starting the callback.
+//! Single-device output stream. Prepare all storage before starting the callback.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -7,6 +7,49 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, FromSample, SampleFormat, SizedSample, StreamConfig};
 
 use super::{BACKEND, outputs};
+
+// PipeWire's SPA_AUDIO_MAX_CHANNELS. Bound the native adapter's scratch
+// space independently of the number of logical buses in a rack.
+pub(super) const MAX_PAIRS: usize = 32;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Pair(usize);
+
+impl std::str::FromStr for Pair {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.parse::<usize>() {
+            Ok(n @ 1..=MAX_PAIRS) => Ok(Self(n - 1)),
+            _ => Err(format!("Choose a stereo pair from 1 to {MAX_PAIRS}.")),
+        }
+    }
+}
+
+impl Pair {
+    pub fn first(self) -> usize {
+        self.0 * 2
+    }
+
+    pub fn validate(self, channels: usize) -> Result<(), String> {
+        if self.first() + 1 >= channels {
+            return Err(format!("Cannot use {self} on a {channels}-channel output."));
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Pair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "pair {} (channels {}–{})",
+            self.0 + 1,
+            self.first() + 1,
+            self.first() + 2
+        )
+    }
+}
 
 pub(super) trait Render: Send + 'static {
     fn render<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T], now: Instant);
@@ -31,9 +74,11 @@ pub(super) fn prepare(id: &str, frames: Option<u32>) -> Result<Endpoint, String>
         .default_output_config()
         .map_err(|e| e.to_string())?;
     let mut config = format.config();
-    if config.channels != 2 || !(8000..=384000).contains(&config.sample_rate) {
+    if !(2..=MAX_PAIRS * 2).contains(&usize::from(config.channels))
+        || !(8000..=384000).contains(&config.sample_rate)
+    {
         return Err(format!(
-            "Rindra needs a stereo endpoint at 8–384 kHz. Found {} channels at {} Hz.",
+            "Rindra needs 2–64 channels at 8–384 kHz. Found {} channels at {} Hz.",
             config.channels, config.sample_rate
         ));
     }
@@ -42,7 +87,8 @@ pub(super) fn prepare(id: &str, frames: Option<u32>) -> Result<Endpoint, String>
     }
     println!("{} · {}", BACKEND.name(), output.name);
     println!(
-        "Stream · {} Hz · {} · requested buffer {:?}",
+        "Stream · {} channels · {} Hz · {} · requested buffer {:?}",
+        config.channels,
         config.sample_rate,
         format.sample_format(),
         config.buffer_size
@@ -135,18 +181,22 @@ fn run<T: SizedSample + FromSample<f32>>(
     let status = Arc::new(Status::new());
     let audio = Arc::clone(&status);
     let errors = Arc::clone(&status);
+    let channels = usize::from(config.channels);
     let stream = device
         .build_output_stream(
             config,
             move |data: &mut [T], _| {
                 let start = Instant::now();
+                if !data.len().is_multiple_of(channels) {
+                    audio.failed.store(true, Relaxed);
+                }
                 if audio.failed.load(Relaxed) || audio.closing.load(Relaxed) {
                     data.fill(T::EQUILIBRIUM);
                     return;
                 }
                 renderer.render(data, start);
                 audio.record(
-                    (data.len() / 2) as u32,
+                    (data.len() / channels) as u32,
                     start.elapsed().as_nanos() as u64,
                     config.sample_rate,
                 );

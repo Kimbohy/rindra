@@ -86,6 +86,9 @@ impl Controls {
 pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     let mut options = options::Options::parse(args)?;
     let endpoint = stream::prepare(id, options.frames)?;
+    if endpoint.config.channels != 2 {
+        return Err("Playback requires a stereo endpoint.".into());
+    }
     options.mix.show(&options.listen);
     let rate = endpoint.config.sample_rate;
     let mut processes = Vec::new();

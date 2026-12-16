@@ -64,12 +64,19 @@ pub fn list() -> Result<(), String> {
     println!("{} outputs", BACKEND.name());
     for output in outputs {
         let config = match output.device.default_output_config() {
-            Ok(c) => format!(
-                "{} channels · {} Hz · {}",
-                c.channels(),
-                c.sample_rate(),
-                c.sample_format()
-            ),
+            Ok(c) => {
+                let pairs = match usize::from(c.channels()) {
+                    2 | 3 => "pair 1".to_owned(),
+                    n if (4..=stream::MAX_PAIRS * 2).contains(&n) => format!("pairs 1–{}", n / 2),
+                    _ => "unsupported channel count".to_owned(),
+                };
+                format!(
+                    "{} channels · {pairs} · {} Hz · {}",
+                    c.channels(),
+                    c.sample_rate(),
+                    c.sample_format()
+                )
+            }
             Err(e) => format!("Cannot query format: {e}"),
         };
         println!("{} · {config}\n  {}", output.name, output.id);
