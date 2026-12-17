@@ -59,3 +59,29 @@ The [recording check](../scripts/check-keyboard.py) examines 440 Hz and 880 Hz o
 On 22 December the extended test at `058d455` selected a custom monitor named `phones` and attenuated Main by 20 dB. After the unplug, lowering the monitor send by 20 dB reduced the held A5 to one tenth of its amplitude. Muting the monitor master produced silence. Restoring the send and unmuting brought A5 back before Panic. At 48 kHz and 128 frames, the run recorded 1,250 callbacks, a worst render of 0.082 ms, zero over-budget renders and zero reported xruns.
 
 The render measurement includes event collection, routing, synthesis, mixing and output conversion. The test does not measure physical key-to-sound latency, time to detect a device change, or performance with external plugins. A physical keyboard, sustain pedal and Windows 11 run remain pending.
+
+## Independent stereo pairs
+
+On 22 December 2026, the [release player](../src/audio/play/mod.rs) at `bbdecb6` used two stereo pairs on one four-channel virtual device. Run the [private test](../scripts/check-pipewire.sh) with the same prerequisites as the keyboard test above.
+
+```sh
+cargo build --locked --release --workspace --all-features
+./scripts/check-pipewire.sh --pairs
+```
+
+1. The script creates a private sink with `audio.channels=4` and positions FL, FR, RL and RR. The test tone plays on pair 2 only. The recording checks channel order, burst length and silence on pair 1. The player rejects pair 3 before opening MIDI.
+2. Two virtual keyboards hold A4 on Main and A5 on Monitor. [The player test](../src/audio/play/tests.rs) mutes and unmutes each master independently. Both sinks are recorded with remixing disabled on the recorders. [The recording check](../scripts/check-pairs.py) compares left and right samples within each pair and checks the two pitches and mute sequence in 25 ms windows.
+3. The script removes the selected sink during the chord. The player must stop even with the spare available. A new player explicitly selects the spare, assigns Main to 3–4 and Monitor to 1–2 and repeats the performance. Opening the missing ID must still fail.
+
+The final four runs at 48 kHz observed 128 frames per callback, zero over-budget renders and zero reported xruns. Each row covers two successive launches.
+
+| Run | First device callbacks | Worst render (ms) | Reassigned device callbacks | Worst render (ms) |
+|---|---:|---:|---:|---:|
+| 1 | 671 | 0.024 | 669 | 0.018 |
+| 2 | 672 | 0.035 | 668 | 0.017 |
+| 3 | 670 | 0.033 | 666 | 0.016 |
+| 4 | 668 | 0.016 | 664 | 0.021 |
+
+One earlier run reported unequal left and right sine samples within a pair. The original temporary recording was gone before the affected frame could be identified. The exact comparison passed in 21 subsequent playback and removal trials, including the four above. A separate 100-trial check with `pw-play` also found no mismatch. The cause remains open. For unequal channels the script now reports the file, pair, count and frame range. If the recording check fails, the script saves both four-channel f32 files and the PipeWire and WirePlumber logs under `target/rindra-pairs.*`.
+
+The device list uses the channel count reported by CPAL. On this machine a virtual sink with four positions and no explicit `audio.channels` property appeared as stereo. Check the active device profile and verify the sockets with a quiet tone. Physical output wiring, simultaneous devices with separate clocks and Windows playback remain unverified.

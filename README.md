@@ -2,7 +2,7 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards through a selected stereo output. Each plugin instance runs in its own worker. [Save and reopen racks](#save-and-reopen-a-rack) and retry individual failed instruments. Debian uses ALSA and PipeWire. The Rust code passed a Windows x64 target check on Linux with native SQLite compilation bypassed. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
+**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards. Send [independent mixes](#assign-stereo-output-pairs) to separate stereo pairs on one device. Each plugin instance runs in its own worker. [Save and reopen racks](#save-and-reopen-a-rack) and retry individual failed instruments. Debian uses ALSA and PipeWire. The Rust code passed a Windows x64 target check on Linux with native SQLite compilation bypassed. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
 
 ## Find native VST3 plugins
 
@@ -71,14 +71,14 @@ See the [three-instrument test](design/live-vst3.md) for a reproducible Linux se
 
 ### Mix instruments and monitors
 
-The stereo output plays one mix per launch. It defaults to `main`. Use `--mix monitor` to hear the independent monitor balance. You can edit both mixes while listening to either one. This example creates a headphone mix for the built-in sine instrument.
+By default, Rindra plays `main` on the first stereo pair. Use `--mix monitor` to hear the independent monitor balance on that pair. You can edit both mixes while listening to either one. This example creates a headphone mix for the built-in sine instrument.
 
 ```sh
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' \
   --bus monitor phones --send 1 phones -12 --mix phones
 ```
 
-Hold a note and type `send 1 phones -24`, then `master phones mute` and `master phones unmute`. Type `mix` to see which mix is playing and check all levels.
+Hold a note and type `send 1 phones -24`, then `master phones mute` and `master phones unmute`. Type `mix` to see output assignments and check all levels.
 
 To control two instruments together on Main, route them through a group. Removing their direct sends to Main avoids hearing each instrument twice. Their Monitor sends stay independent.
 
@@ -95,7 +95,24 @@ Mixer setup options apply in order after Rindra creates or loads the rack.
 - `--bus` takes a type (`group`, `monitor` or `output`) and a unique name. Start with a letter and use letters, digits, hyphens or underscores. Names are case-sensitive. New buses have no sends.
 - `--send SOURCE BUS DB` adds a route or changes its level. Use instrument numbers starting at 1 in layer order (keyboard order for sine) or a group name. Each send has its own level. Use `off` to remove a route. The reserved source `return` can feed monitors only. Console capture is still pending.
 - `--master BUS DB` sets the level of the whole bus. For masters and sends, use −60 through 0 dB, or `mute` and `unmute` on existing controls. Changing a muted level leaves it muted.
-- `--mix NAME` selects an output or monitor for this launch. Groups feed other buses and cannot be selected directly.
+- `--mix NAME` plays a single output or monitor on pair 1. Groups feed other buses and cannot be selected directly.
+
+### Assign stereo output pairs
+
+Run `rindra outputs` to find a device with at least four channels. Pair 1 uses channels 1–2, pair 2 uses 3–4, and so on. Check the actual sockets at low volume. A headphone socket that mirrors the first pair carries the same signal.
+
+```sh
+./target/release/rindra check 'OUTPUT_ID' --pair 1 --tone
+./target/release/rindra check 'OUTPUT_ID' --pair 2 --tone
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --frames 128 \
+  --pair 1 main --pair 2 monitor --send 1 monitor -12
+```
+
+Hold a note and type `master main mute`. Only Monitor should keep playing. Type `master main unmute` to restore Main. The same pair options work with VST3 instruments and `--rack`.
+
+Each `--pair N MIX` assigns one output or monitor to one stereo pair for this launch. **Only the pairs you list play audio.** For example, `--pair 2 monitor` leaves pair 1 silent. Rindra rejects repeated pairs, repeated mixes, unavailable pairs and combinations of `--pair` with `--mix`. A single leftover channel stays silent.
+
+If the device disappears, playback stops. Run `rindra outputs` again, check the new connections and restart with the chosen ID and assignments. To swap the two mixes, use `--pair 2 main --pair 1 monitor`. Simultaneous playback across separate devices is still pending.
 
 ### Save and reopen a rack
 
@@ -110,7 +127,7 @@ To reopen it, provide the local output and the same number of MIDI inputs in the
 
 The rack stores each prepared patch, input position and velocity range, plus all buses, sends, levels and mutes accepted before the save command. Rindra opens schema 1 racks by copying each instrument's old gain to independent Main and Monitor sends. Saving writes a new schema 2 file and leaves the original intact.
 
-Live transpose resets on open. Device IDs, buffer size, plugin locations and the `--mix` choice stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
+Live transpose resets on open. Device IDs, buffer size, plugin locations and the `--mix` or `--pair` choices stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
 
 Rindra checks the class ID, vendor and version. A missing or ambiguous match stays offline. An offline layer keeps its saved patch when you save a copy. A new layer without a successful patch capture prevents saving the rack. Check the reported instrument, restore its bundle and retry it. An instrument that cannot capture state may still play. The preview captures patches during preparation and has no live editor, automatic drafts or overwrite command. See the [storage limits and verification](design/project-storage.md#implemented-rack-snapshots).
 
@@ -120,7 +137,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 
 | Command | Result |
 |---|---|
-| `mix` | List the selected mix, bus masters, sends and mute states. |
+| `mix` | List output pairs, bus masters, sends and mute states. |
 | `send 2 monitor -24` | Set instrument 2's Monitor send to −24 dB. A group name can replace the instrument number. |
 | `master main mute` | Silence Main. Use `master main unmute` to restore it. Both `send` and `master` accept a level, `mute` or `unmute`. |
 | `save FILE.rindra` | Write and verify a new VST3 rack in the background. |
@@ -129,7 +146,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 | `panic` or `p` | Clear sounding notes, pedals and pending attacks on the next render block. |
 | `quit` or `q` | Stop playback. Closing standard input also ends the session. |
 
-The preview supports stereo callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. VST3 processing adds a fixed delay of `--frames` samples (2.67 ms at 48 kHz and 128 frames). Plugin-reported latency is displayed separately and is currently uncompensated. A larger callback than the prepared size stops playback. Try increasing `--frames` if a device needs larger buffers or a worker repeatedly misses its deadline. Panic reloads each captured patch. If capture was unavailable, it tries the original preset or plugin default. A slow reload can leave a layer muted. Use the retry command to recover it.
+The preview supports audio callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. VST3 processing adds a fixed delay of `--frames` samples (2.67 ms at 48 kHz and 128 frames). Plugin-reported latency is displayed separately and is currently uncompensated. A larger callback than the prepared size stops playback. Try increasing `--frames` if a device needs larger buffers or a worker repeatedly misses its deadline. Panic reloads each captured patch. If capture was unavailable, it tries the original preset or plugin default. A slow reload can leave a layer muted. Use the retry command to recover it.
 
 Without a physical keyboard on Debian, run `./scripts/check-pipewire.sh --play` after the combined release build. The [two-keyboard test](design/pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) records a virtual output and checks the notes, velocity and silence automatically.
 
@@ -178,9 +195,9 @@ Copy a complete output ID from the list in place of `OUTPUT_ID`. The first comma
 ./target/release/rindra check 'OUTPUT_ID' --frames 128 --tone
 ```
 
-The check uses the endpoint's default sample rate and requires two channels. Omit `--frames` for the backend default. Compare requested frames with the observed callback sizes. Render time covers the signal generator only. The check stops on device loss and never tries a different output.
+The check uses the endpoint's default sample rate and channel count (2–64). It tests pair 1 by default. Use `--pair N` to test another pair. Omit `--frames` for the backend default. Compare requested frames with the observed callback sizes. Render time covers the signal generator only. The check stops on device loss and never tries a different output.
 
-Run `cargo test --workspace --locked --all-features` for unit and engine tests without opening a device. On Debian, run `./scripts/check-pipewire.sh` after the release audio build to verify stereo playback and output loss on a private virtual sink. See the [test dependencies and measured Debian results](design/pipewire-baseline.md).
+Run `cargo test --workspace --locked --all-features` for unit and engine tests without opening a device. On Debian, run `./scripts/check-pipewire.sh` after the release audio build to verify stereo playback and output loss on a private virtual sink. With both features, `./scripts/check-pipewire.sh --pairs` also records [two independent mixes and a device change](design/pipewire-baseline.md#independent-stereo-pairs). See the [test dependencies and measured Debian results](design/pipewire-baseline.md).
 
 ## Explore the design
 

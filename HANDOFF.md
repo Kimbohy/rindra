@@ -1,29 +1,30 @@
 # Rindra development handoff
 
-Updated 22 December 2026. **Live mixer controls and saved routing** are complete for one stereo output. Next, **support independently addressable output pairs**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
+Updated 22 December 2026. **Independent stereo pairs on one device** are implemented. The suggested next step is **live capture for the monitor-only console return**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
 
 ## When the user says “continue”
 
-1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `058d455`.
+1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `b433e54`.
 2. Read the [agreed direction and design index](design/conception.md#agreed-direction) and the detailed sections for the feature in progress. Keep confirmed decisions distinct from proposals, examples and test results. A later correction takes precedence over an earlier option.
 3. Start at the first unfinished item below. The user prefers autonomous progress on routine decisions and focused local commits after checks and staged review. Respect newer requests.
 4. Record new product decisions and corrections in the relevant design notes. Keep this file current with completed work, checks and the next action. Keep machine-specific files, personal racks and plugin binaries out of Git.
 
-## Next milestone · mixer engine
+## Mixer progress and next step
 
 Read [audio routing](design/audio-routing.md), [audio engine](design/audio-engine.md) and [mixer effects](design/mixer-effects.md). The [routing study](design/audio-routing.html) illustrates intended behavior. The sequence below is a suggested implementation order.
 
 - [x] **Offline mixer** (`62cfcff`). [Worker validation](crates/rindra-core/src/worker.rs) accepts each ticket once. [The mixer](crates/rindra-core/src/mixer.rs) splits the original stereo signal into independent sends, with one-block gain and mute ramps. [Strip tests](crates/rindra-core/tests/mixer.rs) and [player tests](src/audio/play/tests.rs) cover the split and stereo Main compatibility.
 - [x] **Custom routing** (`254e027`). [MixPlan](crates/rindra-core/src/mixer/plan.rs) prepares group buffers, validates routes and orders groups before playback. The private console return can feed only terminal monitors. [Bus tests](crates/rindra-core/tests/buses.rs) include cycles, unassigned mixes, role changes, Panic and stale intervals.
 - [x] **Live mixer and saved routing** (`9715b6b`, `79855f1`, `058d455`). [Mixer setup](src/audio/play/mix.rs) resolves named buses and sends before playback. [Controls](src/audio/play/mix/controls.rs) queue fader changes for block boundaries. Schema 2 saves logical routing. A local `--mix` choice selects one output or monitor per launch, defaulting to Main. [Recorded tests](design/live-vst3.md#rack-and-recovery-tests) include a saved group and worker retry.
-- [ ] **Start here.** Support independently addressable output pairs. Read the [live mixer contract](design/audio-routing.md#live-mixer-in-the-cli). [Stream preparation and callback timing](src/audio/stream.rs) assume two channels. [Player::block](src/audio/play/mod.rs) calls `mix_outputs` with one `BusOutput` and `Player::render` writes stereo pairs. Keep device assignments local. Test distinct virtual channels, device loss and explicit reassignment. Never merge a private mix into Main or silently switch devices. Multiple independently clocked devices and live console capture still need separate work.
+- [x] **Independent pairs on one device** (`4734258`, `bbdecb6`, `697262b`, `b433e54`). [Local pair assignments](README.md#assign-stereo-output-pairs) select distinct output or monitor buses. The [player](src/audio/play/mod.rs) renders all selected mixes in one pass. [Private PipeWire tests](design/pipewire-baseline.md#independent-stereo-pairs) cover channel separation, mutes, device loss and explicit reassignment on restart. Real hardware and simultaneous devices with separate clocks remain untested.
+- [ ] **Start here.** Add opt-in capture for the dedicated console return. Read [the routing requirements](design/audio-routing.md#agreed-mixer-features) and [signal path](design/mixer-effects.md#what-reaches-each-output). The [CLI](src/audio/play/mix/controls.rs) already stores monitor-only `return` sends. [Player::block](src/audio/play/mod.rs) passes `None` for console audio. Keep input selection local and off by default. Plan for callback timing differences, bound the buffers and silence missing input without interrupting instruments. Record a distinct return signal alongside Main and Monitor. Verify isolation through mute, Panic, input loss and explicit restoration.
 
 ## What exists
 
 | Area | Implementation and evidence |
 |---|---|
 | Musical core | [Rust engine](crates/rindra-core/src/engine.rs) and [tests](crates/rindra-core/tests) cover timed MIDI, scenes, held notes, sustain, velocity, transpose, controller pickup and worker generations. The live CLI uses one scene. |
-| Devices and live player | [CLI guide](README.md#mix-instruments-and-monitors) and [PipeWire tests](design/pipewire-baseline.md). Multiple MIDI inputs, sine preview, native VST3 layers, velocity ranges, groups, independent mixes, live sends and masters, one stereo output, transpose and Panic. |
+| Devices and live player | [CLI guide](README.md#mix-instruments-and-monitors) and [PipeWire tests](design/pipewire-baseline.md). Multiple MIDI inputs, sine preview, native VST3 layers, velocity ranges, groups, independent mixes, live sends and masters, multiple stereo pairs on one device, transpose and Panic. |
 | Plugin isolation | [Scanner and probe](design/vst3-baseline.md), [live results](design/live-vst3.md) and [shared transport](crates/rindra-transport/src/lib.rs). One process per instance. Keep allocation, disk access, plugin calls and blocking waits out of the device callback. |
 | Rack files | [Schema 2 with schema 1 import](design/project-storage.md#implemented-rack-snapshots), [storage](src/audio/play/rack.rs) and [recovery](src/audio/play/recovery.rs). Capture at preparation, import presets, save a new verified SQLite file, reopen by class/vendor/version and retry one offline layer on fresh notes. No live patch editor, overwriting, drafts or revision history yet. |
 
@@ -56,10 +57,13 @@ export RINDRA_TEST_SYNTH="$PWD/.rindra-local/fixtures/usr/lib/vst3/Nekobi.vst3"
 cargo test --locked --release -p rindra --all-features two_virtual_keyboards_survive_one_unplug -- --ignored
 cargo test --locked --release -p rindra-worker -- --ignored
 ./scripts/check-pipewire.sh --play
+./scripts/check-pipewire.sh --pairs
 ./scripts/check-pipewire.sh --vst3
 ```
 
-The live mixer changes passed formatting, Clippy, the release build and 82 workspace tests in each of debug and release on Debian. The five environment-specific tests also passed separately. Both recorded PipeWire checks reported zero xruns. A [custom monitor](design/pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) followed live gain and mute edits. The healthy instrument had no gap during the Nekobi stall, exit and retry test. A schema 1 copy reopened with Nekobi and Kars and preserved both patches and Main levels through a Monitor edit and schema 2 save. The known DPF controller and teardown warnings remain.
+The output pair changes passed formatting, Clippy, the release build and 85 workspace tests in each of debug and release on Debian. The six environment-specific tests passed separately. The stereo and VST3 recordings reported zero xruns and the healthy instrument had no gap during the Nekobi stall, exit and retry test. The known DPF controller and teardown warnings remain.
+
+One early four-channel trial reported unequal left and right samples within a sine pair. The cause is unknown. All 21 subsequent trials passed, including four final `--pairs` runs. See the [measurements and diagnostics](design/pipewire-baseline.md#independent-stereo-pairs). If it recurs, compare the reported frame range with the disconnect time using the saved recordings and logs under `target/rindra-pairs.*`.
 
 A temporary allocator counter measured zero heap calls during 10,000 offline blocks with 15 simulated instruments, two groups, Main, two monitors and a console return. Physical keyboard latency, sustained stage loads and real multi-output hardware remain unmeasured. The 2.67 ms worker delay at 48 kHz and 128 frames is only part of total latency. A local two-layer example is at `.rindra-local/Keys.rindra`.
 

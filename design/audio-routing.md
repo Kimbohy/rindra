@@ -17,9 +17,17 @@ Run `cargo test --locked -p rindra-core` for the [tested example](../crates/rind
 
 ## Live mixer in the CLI
 
-The [player](../src/audio/play/mod.rs) prepares a plan from the [rack](project-storage.md#implemented-rack-snapshots) and [startup options](../README.md#mix-instruments-and-monitors). New instruments have independent Main and Monitor sends at the same initial level. A custom send starts at the level given for that route. One `BusOutput` carries the selected mix to the stereo device. Each launch defaults to `main`. Unassigned mixes stay editable. The CLI accepts monitor-only return routes but has no live console capture.
+The [player](../src/audio/play/mod.rs) prepares a plan from the [rack](project-storage.md#implemented-rack-snapshots) and [startup options](../README.md#mix-instruments-and-monitors). New instruments have independent Main and Monitor sends at the same initial level. A custom send starts at the level given for that route. Each launch defaults to `main` on pair 1. Unassigned mixes stay editable. The CLI accepts monitor-only return routes but has no live console capture.
 
 The [controller](../src/audio/play/mix/controls.rs) resolves names and converts dB to linear gain outside the audio callback. It queues up to 32 fixed-size edits and updates the in-memory rack only when the queue accepts an edit. At each block boundary the callback applies the edits waiting at that point. Routing changes require a new launch.
+
+### Multiple pairs on one device
+
+[Local assignments](../README.md#assign-stereo-output-pairs) bind distinct outputs and monitors to non-overlapping pairs on one device. The player checks the pairs against the reported channel count before opening keyboards or loading instruments. One explicit assignment replaces the default. Neither the device nor the pair numbers travel with the rack.
+
+The [native stream](../src/audio/stream.rs) uses the endpoint's default channel count, from 2 to 64. The upper bound follows PipeWire's `SPA_AUDIO_MAX_CHANNELS` and limits only simultaneous device channels. The player preallocates a stereo buffer per assignment. Once per interval, it passes the active portions of all buffers to `mix_outputs` together. Each worker block is consumed once. Each mix is clamped independently to ±0.25 and written to the selected channels. All other channels are cleared on every callback.
+
+Device loss stops the stream. Reassign explicitly at the next launch. The [four-channel test](pipewire-baseline.md#independent-stereo-pairs) exercises both mixes and verifies the new mapping after removing a virtual device. Independently clocked devices still require drift and latency tests.
 
 ## Use the same project at home and on stage
 
