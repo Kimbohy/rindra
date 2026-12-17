@@ -526,3 +526,76 @@ fn sparse_pair_assignment_clears_unused_channels_and_rejects_partial_frames() {
     assert_eq!(after, [0.0; 14]);
     assert_eq!(player.engine.sample(), total as u64);
 }
+
+/// The private daemon records both sinks, removing the first during a chord.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "only run through scripts/check-pipewire.sh --pairs"]
+fn private_output_pairs() {
+    use crate::midi::virtual_ports::keyboard;
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let binary = std::env::var("RINDRA_TEST_PLAYER").unwrap();
+    let marker = std::env::var("RINDRA_TEST_MARKER").unwrap();
+    let (a, mut first) = keyboard("audience");
+    let (b, mut second) = keyboard("monitor");
+    let pause = || std::thread::sleep(Duration::from_millis(300));
+    for (id, main, monitor) in [
+        ("pipewire:rindra-test-sink", "1", "2"),
+        ("pipewire:rindra-spare", "2", "1"),
+    ] {
+        let mut player = Command::new(&binary)
+            .args([
+                "play", id, &a, &b, "--frames", "128", "--send", "1", "monitor", "off", "--send",
+                "2", "main", "off", "--pair", main, "main", "--pair", monitor, "monitor",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut console = player.stdin.take().unwrap();
+        let mut lines = BufReader::new(player.stdout.take().unwrap()).lines();
+        loop {
+            let line = lines
+                .next()
+                .expect("Player exited before opening inputs")
+                .unwrap();
+            println!("{line}");
+            if line.starts_with("Sine instrument") {
+                break;
+            }
+        }
+        pause();
+        first.send(&[0x90, 69, 127]).unwrap();
+        second.send(&[0x90, 81, 127]).unwrap();
+        pause();
+        for command in [
+            "master main mute",
+            "master main unmute",
+            "master monitor mute",
+            "master monitor unmute",
+        ] {
+            writeln!(console, "{command}").unwrap();
+            pause();
+        }
+        let disconnect = id == "pipewire:rindra-test-sink";
+        if disconnect {
+            std::fs::write(&marker, b"remove").unwrap();
+        } else {
+            writeln!(console, "quit").unwrap();
+        }
+        let result = player.wait_with_output().unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        println!("{error}");
+        assert_eq!(result.status.success(), !disconnect);
+        if disconnect {
+            assert!(error.contains("stopped responding") || error.contains("Output lost"));
+        }
+        let report = lines.collect::<Result<Vec<_>, _>>().unwrap().join("\n");
+        println!("{report}");
+        assert!(report.contains("128–128 frames"));
+        assert!(report.contains(" · 0 over budget · 0 reported xruns"));
+    }
+}

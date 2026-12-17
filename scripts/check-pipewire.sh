@@ -10,8 +10,8 @@ if [[ ${1:-} != --isolated ]]; then
     exec dbus-run-session -- bash "$0" --isolated "$@"
 fi
 shift
-if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play && $1 != --vst3 ) ]]; then
-    echo "Usage: $0 [--play|--vst3]" >&2
+if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play && $1 != --vst3 && $1 != --pairs ) ]]; then
+    echo "Usage: $0 [--play|--vst3|--pairs]" >&2
     exit 1
 fi
 binary=./target/release/rindra
@@ -46,39 +46,56 @@ wait_for_port() {
     return 1
 }
 
+channels=2
+positions="FL FR"
+last=FR
+pair=1
+if [[ ${1:-} == --pairs ]]; then
+    channels=4
+    positions="FL FR RL RR"
+    last=RR
+    pair=2
+fi
 create_sink() {
-    pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 node.description=$1 media.class=Audio/Sink audio.position=[ FL FR ] object.linger=true }"
-    wait_for_port "$1:playback_FL"
+    pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 node.description=$1 media.class=Audio/Sink audio.channels=$channels audio.position=[ $positions ] object.linger=true }"
+    wait_for_port "$1:playback_$last"
 }
 create_sink rindra-test-sink
 id=pipewire:rindra-test-sink
 # Refuse to send even a test tone if the server has any other output.
 [[ $("$binary" outputs | grep '^  pipewire:') == "  $id" ]] || exit 1
 record() {
-    pw-record --raw --target rindra-test-sink --rate 48000 --format f32 --channels 2 \
-        --properties='{ stream.capture.sink=true }' - >"$tmp/$1.f32" &
+    pw-record --raw --target "${2:-rindra-test-sink}" --rate 48000 --format f32 \
+        --channels "$channels" --channel-map "${positions// /,}" \
+        --properties="{ stream.capture.sink=true stream.dont-remix=true node.dont-reconnect=true node.name=capture-$1 }" \
+        - >"$tmp/$1.f32" &
     recorder=$!
     children+=("$recorder")
-    wait_for_port "pw-record:input_FL"
+    wait_for_port "capture-$1:input_$last"
 }
 finish_recording() {
-    kill -INT "$recorder"
-    wait "$recorder" || true
+    # A recorder can also exit when its sink is deliberately removed.
+    kill -INT "$1" 2>/dev/null || true
+    wait "$1" || true
     unset 'children[-1]'
 }
 
 record monitor
-timeout 10s "$binary" check "$id" --tone --frames 128
-finish_recording
+timeout 10s "$binary" check "$id" --tone --frames 128 --pair "$pair"
+finish_recording "$recorder"
 
-python3 - "$tmp/monitor.f32" <<'PY'
+python3 - "$tmp/monitor.f32" "$channels" <<'PY'
 from array import array
 from pathlib import Path
 import sys
 
 data = array("f", Path(sys.argv[1]).read_bytes())
+channels = int(sys.argv[2])
+if len(data) % channels or any(any(data[i::channels]) for i in range(channels - 2)):
+    sys.exit("Unexpected audio outside the selected pair or partial frame")
 starts = []
-for channel in (data[::2], data[1::2]):
+for index in range(channels - 2, channels):
+    channel = data[index::channels]
     active = [i for i, sample in enumerate(channel) if abs(sample) > 1e-6]
     if not active or not 0.0099 < max(map(abs, channel)) <= 0.01001:
         sys.exit("Missing tone or incorrect peak")
@@ -94,7 +111,7 @@ if [[ ${1:-} == --play ]]; then
     record keyboard
     RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
         --features audio,midi private_keyboard_performance -- --ignored --nocapture
-    finish_recording
+    finish_recording "$recorder"
     python3 scripts/check-keyboard.py "$tmp/keyboard.f32"
 fi
 
@@ -105,7 +122,7 @@ if [[ ${1:-} == --vst3 ]]; then
     record live
     RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
         --features audio,midi private_vst3_performance -- --ignored --nocapture
-    finish_recording
+    finish_recording "$recorder"
     python3 scripts/check-live.py "$tmp/live.f32" "$RINDRA_TEST_MARKER"
 fi
 
@@ -113,16 +130,44 @@ create_sink rindra-spare
 node=$(pw-dump | python3 -c 'import json,sys
 print(next(n["id"] for n in json.load(sys.stdin)
            if n.get("info", {}).get("props", {}).get("node.name") == "rindra-test-sink"))')
-timeout 10s "$binary" check "$id" --frames 128 >"$tmp/disconnect.log" 2>&1 &
-probe=$!
-children+=("$probe")
-wait_for_port "rindra:output_FL"
-sleep 0.25
-pw-cli destroy "$node"
-if wait "$probe"; then echo "Unexpected success after output removal" >&2; exit 1; fi
-unset 'children[-1]'
-cat "$tmp/disconnect.log"
-grep -Eq 'Output lost|stopped responding' "$tmp/disconnect.log"
+if [[ ${1:-} == --pairs ]]; then
+    # An invalid device assignment must fail before even trying to open MIDI.
+    if "$binary" play "$id" missing-input --pair 3 monitor >"$tmp/invalid.log" 2>&1; then exit 1; fi
+    grep -q 'Cannot use pair 3' "$tmp/invalid.log"
+    record pairs
+    original=$recorder
+    record spare rindra-spare
+    export RINDRA_TEST_MARKER="$tmp/remove-sink"
+    (
+        # Bound the wait even if the test is filtered out or fails to start.
+        for _ in {1..3000}; do
+            if [[ -e $RINDRA_TEST_MARKER ]]; then break; fi
+            sleep 0.02
+        done
+        test -e "$RINDRA_TEST_MARKER" || exit 1
+        pw-cli destroy "$node"
+    ) &
+    remover=$!
+    children+=("$remover")
+    RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
+        --features audio,midi private_output_pairs -- --ignored --nocapture
+    wait "$remover"
+    unset 'children[-1]'
+    finish_recording "$recorder"
+    finish_recording "$original"
+    python3 scripts/check-pairs.py "$tmp/pairs.f32" "$tmp/spare.f32"
+else
+    timeout 10s "$binary" check "$id" --frames 128 >"$tmp/disconnect.log" 2>&1 &
+    probe=$!
+    children+=("$probe")
+    wait_for_port "rindra:output_FL"
+    sleep 0.25
+    pw-cli destroy "$node"
+    if wait "$probe"; then echo "Unexpected success after output removal" >&2; exit 1; fi
+    unset 'children[-1]'
+    cat "$tmp/disconnect.log"
+    grep -Eq 'Output lost|stopped responding' "$tmp/disconnect.log"
+fi
 if "$binary" check "$id" >"$tmp/reopen.log" 2>&1; then exit 1; fi
 grep -q 'is unavailable' "$tmp/reopen.log"
 echo "PASS disconnect and missing output with a second sink available"
