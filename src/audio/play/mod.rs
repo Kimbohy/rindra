@@ -86,10 +86,10 @@ impl Controls {
 pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     let mut options = options::Options::parse(args)?;
     let endpoint = stream::prepare(id, options.frames)?;
-    if endpoint.config.channels != 2 {
-        return Err("Playback requires a stereo endpoint.".into());
-    }
-    options.mix.show(&options.listen);
+    let playback = options
+        .routing
+        .bind(usize::from(endpoint.config.channels))?;
+    options.mix.show(&options.routing);
     let rate = endpoint.config.sample_rate;
     let mut processes = Vec::new();
     let mut layers = Vec::new();
@@ -133,7 +133,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     let (mut inputs, readers) = Inputs::open(options.ids)?;
     let controls = Arc::new(Controls::default());
     let mut player = if layers.is_empty() {
-        Player::new(rate, readers, controls.clone(), &options.routing)?
+        Player::new(rate, readers, controls.clone(), playback)?
     } else {
         Player::prepare(
             rate,
@@ -141,7 +141,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             controls.clone(),
             layers,
             options.frames.unwrap() as usize,
-            &options.routing,
+            playback,
         )?
     };
     let mut recovery = recovery::Recovery::attach(&mut player);
@@ -218,6 +218,12 @@ impl Instrument {
     }
 }
 
+struct Feed {
+    pair: stream::Pair,
+    bus: Bus,
+    samples: Vec<[f32; 2]>,
+}
+
 struct Player {
     rate: u32,
     controls: Arc<Controls>,
@@ -226,8 +232,8 @@ struct Player {
     max_frames: usize,
     instruments: Vec<Instrument>,
     events: Vec<Timed>,
-    output: Bus,
-    stereo: Vec<[f32; 2]>,
+    channels: usize,
+    feeds: Vec<Feed>,
     discard_through: Option<Instant>,
     recovery: Option<recovery::Port>,
     faders: Option<mix::Port>,
@@ -238,7 +244,7 @@ impl Player {
         rate: u32,
         readers: Vec<Reader>,
         controls: Arc<Controls>,
-        routing: &mix::Routing,
+        playback: mix::Playback<'_>,
     ) -> Result<Self, String> {
         let instruments = (0..readers.len())
             .map(|input| {
@@ -249,7 +255,7 @@ impl Player {
                 )
             })
             .collect();
-        Self::prepare(rate, readers, controls, instruments, MAX_FRAMES, routing)
+        Self::prepare(rate, readers, controls, instruments, MAX_FRAMES, playback)
     }
 
     fn prepare(
@@ -258,7 +264,7 @@ impl Player {
         controls: Arc<Controls>,
         instruments: Vec<Instrument>,
         max_frames: usize,
-        routing: &mix::Routing,
+        playback: mix::Playback<'_>,
     ) -> Result<Self, String> {
         let count = readers.len();
         let mut layers = Vec::new();
@@ -281,7 +287,17 @@ impl Player {
             vec![Scene { layers }],
             Limits::default(),
         )?;
-        routing.prepare(&mut engine, max_frames)?;
+        playback.routing.prepare(&mut engine, max_frames)?;
+        let feeds = playback
+            .routing
+            .outputs
+            .iter()
+            .map(|output| Feed {
+                pair: output.pair,
+                bus: output.bus,
+                samples: vec![[0.0; 2]; max_frames],
+            })
+            .collect();
         let mut keyboards = Vec::with_capacity(count);
         for (input, reader) in readers.into_iter().enumerate() {
             keyboards.push(Keyboard {
@@ -298,8 +314,8 @@ impl Player {
             engine,
             instruments,
             events: Vec::with_capacity(1 + count * (midi::CAPACITY + 1)),
-            output: routing.output,
-            stereo: vec![[0.0; 2]; max_frames],
+            channels: playback.channels,
+            feeds,
             discard_through: None,
             recovery: None,
             faders: None,
@@ -415,16 +431,19 @@ impl Player {
                 samples: &i.samples[..frames],
             })
         });
-        self.engine.mix_outputs(
-            start,
-            blocks,
-            frames,
-            None,
-            &mut [BusOutput {
-                bus: Some(self.output),
-                samples: &mut self.stereo[..frames],
-            }],
-        )?;
+        // Borrow only the active prefix of each prepared buffer. Keep the
+        // view descriptors on the stack even for variable callback lengths.
+        let mut outputs: [_; stream::MAX_PAIRS] = std::array::from_fn(|_| BusOutput {
+            bus: None,
+            samples: &mut [],
+        });
+        let outputs = &mut outputs[..self.feeds.len()];
+        for (out, feed) in outputs.iter_mut().zip(&mut self.feeds) {
+            out.bus = Some(feed.bus);
+            out.samples = &mut feed.samples[..frames];
+        }
+        self.engine
+            .mix_outputs(start, blocks, frames, None, outputs)?;
         self.apply_replacement();
         Ok(())
     }
@@ -432,12 +451,12 @@ impl Player {
 
 impl Render for Player {
     fn render<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T], now: Instant) {
-        let frames = data.len() / 2;
+        let frames = data.len() / self.channels;
         if data.is_empty() {
             return;
         }
         if frames > self.max_frames
-            || !data.len().is_multiple_of(2)
+            || !data.len().is_multiple_of(self.channels)
             || self.controls.failed.load(Ordering::Acquire)
             || self.block(now, frames).is_err()
         {
@@ -445,9 +464,13 @@ impl Render for Player {
             self.controls.failed.store(true, Ordering::Release);
             return;
         }
-        for (out, sample) in data.as_chunks_mut::<2>().0.iter_mut().zip(&self.stereo) {
-            for (value, &amplitude) in out.iter_mut().zip(sample) {
-                *value = T::from_sample(amplitude.clamp(-0.25, 0.25));
+        // Silence unassigned pairs and any odd trailing channel on every call.
+        data.fill(T::EQUILIBRIUM);
+        for feed in &self.feeds {
+            let left = feed.pair.first();
+            for (out, &[l, r]) in data.chunks_exact_mut(self.channels).zip(&feed.samples) {
+                out[left] = T::from_sample(l.clamp(-0.25, 0.25));
+                out[left + 1] = T::from_sample(r.clamp(-0.25, 0.25));
             }
         }
     }

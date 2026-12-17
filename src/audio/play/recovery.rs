@@ -226,7 +226,7 @@ mod tests {
             Arc::default(),
             layers,
             8,
-            &options.routing,
+            options.routing.bind(2).unwrap(),
         )
         .unwrap();
         let mut mixer = Controller::attach(&mut player);
@@ -284,7 +284,7 @@ mod tests {
                 // send edited while the old generation was offline.
                 let expected = if i == 15 { 0.15 } else { 0.1 };
                 assert!(
-                    player.stereo[..8]
+                    player.feeds[0].samples[..8]
                         .iter()
                         .flatten()
                         .all(|s| (s - expected).abs() < 1e-6)

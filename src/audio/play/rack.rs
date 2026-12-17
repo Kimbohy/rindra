@@ -146,7 +146,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
         (VERSION, Some(mix)) if rack.layers.iter().all(|layer| layer.gain_db.is_none()) => mix,
         _ => return Err("Rack mixer does not match the schema version.".into()),
     };
-    mix.resolve(rack.layers.len(), "main")?;
+    mix.resolve(rack.layers.len(), &[])?;
     let mut specs = vec![];
     let mut states = std::collections::HashMap::<_, Arc<[u8]>>::new();
     for layer in rack.layers {
@@ -379,7 +379,7 @@ mod tests {
             "monitor".into(),
         ];
         let options = Options::parse(&args).unwrap();
-        assert_eq!(options.listen, "monitor");
+        assert_eq!(options.routing.outputs[0].name, "monitor");
         assert_eq!(options.mix, Mix::stereo([-13.25, -60.0]));
         save(&new, &options.layers, &options.mix).unwrap();
         let reopened = [
@@ -388,7 +388,9 @@ mod tests {
             new.to_str().unwrap().into(),
         ];
         let copy = Options::parse(&reopened).unwrap();
-        assert_eq!(copy.listen, "main");
+        assert_eq!(copy.routing.outputs.len(), 1);
+        assert_eq!(copy.routing.outputs[0].name, "main");
+        assert_eq!(copy.routing.outputs[0].pair.first(), 0);
         assert_eq!(copy.mix, options.mix);
         assert_eq!(copy.layers[1].plugin.snapshot, fixture().plugin.snapshot);
         assert_eq!(std::fs::read(&old).unwrap(), original);
@@ -435,15 +437,20 @@ mod tests {
         let args: Vec<_> = "keyboard --vst3 test.vst3 --bus group keys --bus monitor drummer \
             --bus output recording --send 1 main off --send 1 keys -9.5 --send keys main 0 \
             --send keys recording -12 --send 1 drummer -21 --send return drummer -18 \
-            --master drummer mute --mix drummer"
+            --master drummer mute --pair 2 drummer --pair 1 recording"
             .split_whitespace()
             .map(String::from)
             .collect();
         let mut options = Options::parse(&args).unwrap();
         options.layers[0] = fixture();
         let (_writer, reader) = crate::midi::pipe();
-        let mut player =
-            Player::new(48000, vec![reader], Arc::default(), &options.routing).unwrap();
+        let mut player = Player::new(
+            48000,
+            vec![reader],
+            Arc::default(),
+            options.routing.bind(4).unwrap(),
+        )
+        .unwrap();
         let mut mixer = Controller::attach(&mut player);
         mixer.command(&mut options, "send keys main -7.25").unwrap();
         mixer
@@ -463,7 +470,9 @@ mod tests {
             path.to_str().unwrap().into(),
         ];
         let copy = Options::parse(&args).unwrap();
-        assert_eq!(copy.listen, "main");
+        assert_eq!(copy.routing.outputs.len(), 1);
+        assert_eq!(copy.routing.outputs[0].name, "main");
+        assert_eq!(copy.routing.outputs[0].pair.first(), 0);
         assert_eq!(copy.mix, accepted);
         assert_ne!(copy.mix, options.mix);
         assert_eq!(copy.layers[0].plugin.snapshot, fixture().plugin.snapshot);

@@ -1,6 +1,6 @@
 //! Resolve console edits on the control thread. The callback receives only
 //! fixed-size fader values, never a graph, string or hardware assignment.
-use super::{Change, Kind, Level, Mix, NamedBus, Send};
+use super::{Change, Kind, Level, Mix, NamedBus, Routing, Send};
 use crate::audio::play::{Player, options::Options};
 use rindra_core::Engine;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -99,8 +99,11 @@ impl Mix {
         }
     }
 
-    pub fn show(&self, listen: &str) {
-        println!("Mixer · stereo output {listen}");
+    pub fn show(&self, routing: &Routing) {
+        println!("Mixer · output assignments");
+        for output in &routing.outputs {
+            println!("  {} → {}", output.name, output.pair);
+        }
         for b in &self.buses {
             let role = match b.kind {
                 Kind::Group => "group",
@@ -134,7 +137,7 @@ impl Controller {
         let parts: Vec<_> = line.split_whitespace().take(5).collect();
         let (from, to, value) = match parts.as_slice() {
             ["mix"] => {
-                options.mix.show(&options.listen);
+                options.mix.show(&options.routing);
                 return Ok(());
             }
             ["master", bus, value] => (None, *bus, *value),

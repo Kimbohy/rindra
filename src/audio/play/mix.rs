@@ -1,6 +1,7 @@
 //! Portable logical routes. Only the controller owns names and decibel values.
 mod controls;
 
+use crate::audio::stream::Pair;
 pub(super) use controls::{Controller, Port, Setup};
 use rindra_core::{Bus, BusKind, Engine, MixPlan, MixSource};
 use serde::{Deserialize, Serialize};
@@ -55,8 +56,20 @@ impl Level {
 
 pub(super) struct Routing {
     plan: MixPlan,
-    pub output: Bus,
+    pub outputs: Vec<Assignment>,
     changes: Vec<Change>,
+}
+
+pub(super) struct Assignment {
+    pub pair: Pair,
+    pub name: String,
+    pub bus: Bus,
+}
+
+/// Validated for this endpoint before any workers or MIDI ports are opened.
+pub(super) struct Playback<'a> {
+    pub routing: &'a Routing,
+    pub channels: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -80,6 +93,16 @@ impl Change {
 }
 
 impl Routing {
+    pub fn bind(&self, channels: usize) -> Result<Playback<'_>, String> {
+        for output in &self.outputs {
+            output.pair.validate(channels)?;
+        }
+        Ok(Playback {
+            routing: self,
+            channels,
+        })
+    }
+
     pub fn prepare(&self, engine: &mut Engine, frames: usize) -> Result<(), &'static str> {
         engine.prepare_mixer(&self.plan, frames)?;
         if !self.changes.iter().all(|c| c.apply(engine)) {
@@ -114,9 +137,8 @@ impl Mix {
         Self { buses, sends }
     }
 
-    /// Resolve names only during setup. The selected stereo feed is local
-    /// and deliberately absent from the serializable model.
-    pub fn resolve(&self, instruments: usize, listen: &str) -> Result<Routing, String> {
+    /// Pair assignments are local and deliberately absent from the rack.
+    pub fn resolve(&self, instruments: usize, pairs: &[(Pair, &str)]) -> Result<Routing, String> {
         let mut plan = MixPlan::default();
         let mut names = BTreeMap::new();
         let mut changes = Vec::with_capacity(self.buses.len() + self.sends.len());
@@ -138,11 +160,8 @@ impl Mix {
                 (_, Kind::Monitor) => plan.add_bus(BusKind::Monitor),
                 (_, Kind::Output) => plan.add_bus(BusKind::Output),
             };
-            if names.insert(name, bus).is_some() {
+            if names.insert(name, (bus, spec.kind)).is_some() {
                 return Err(format!("Duplicate mixer bus {name}."));
-            }
-            if name == listen && spec.kind == Kind::Group {
-                return Err("Choose an output or monitor mix. A group is internal.".into());
             }
             changes.push(Change {
                 source: None,
@@ -155,7 +174,30 @@ impl Mix {
             return Err("A mixer needs both main and monitor buses.".into());
         }
         let lookup = |name: &str| names.get(name).copied().ok_or("Unknown mixer bus.");
-        let output = lookup(listen)?;
+        let default = [(Pair::default(), "main")];
+        let pairs = if pairs.is_empty() {
+            &default[..]
+        } else {
+            pairs
+        };
+        let mut outputs: Vec<Assignment> = Vec::new();
+        for &(pair, name) in pairs {
+            let (bus, kind) = lookup(name)?;
+            if kind == Kind::Group {
+                return Err("Choose an output or monitor mix. A group is internal.".into());
+            }
+            if outputs.iter().any(|o| o.pair == pair) {
+                return Err(format!("Already assigned {pair}."));
+            }
+            if outputs.iter().any(|o| o.bus == bus) {
+                return Err(format!("Mix {name} already has a stereo pair."));
+            }
+            outputs.push(Assignment {
+                pair,
+                name: name.into(),
+                bus,
+            });
+        }
         for send in &self.sends {
             let source = match send.from.as_str() {
                 "return" => MixSource::ConsoleReturn,
@@ -167,9 +209,9 @@ impl Mix {
                         .ok_or("Invalid mixer instrument number.")?;
                     MixSource::Instrument(n - 1)
                 }
-                name => MixSource::Bus(lookup(name)?),
+                name => MixSource::Bus(lookup(name)?.0),
             };
-            let bus = lookup(&send.to)?;
+            let (bus, _) = lookup(&send.to)?;
             let gain = send.level.linear()?;
             plan.send(source, bus, gain);
             changes.push(Change {
@@ -182,7 +224,7 @@ impl Mix {
         plan.validate(instruments)?;
         Ok(Routing {
             plan,
-            output,
+            outputs,
             changes,
         })
     }

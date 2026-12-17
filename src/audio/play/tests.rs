@@ -5,8 +5,14 @@ use std::time::Duration;
 fn setup() -> (Player, midi::Writer, midi::Writer) {
     let (a, first) = midi::pipe();
     let (b, second) = midi::pipe();
-    let routing = mix::Mix::stereo([0.0, 0.0]).resolve(2, "main").unwrap();
-    let player = Player::new(48000, vec![first, second], Arc::default(), &routing).unwrap();
+    let routing = mix::Mix::stereo([0.0, 0.0]).resolve(2, &[]).unwrap();
+    let player = Player::new(
+        48000,
+        vec![first, second],
+        Arc::default(),
+        routing.bind(2).unwrap(),
+    )
+    .unwrap();
     (player, a, b)
 }
 
@@ -232,14 +238,14 @@ fn stalled_layer_cannot_stop_or_retime_a_healthy_layer_on_the_same_input() {
         .into_iter()
         .map(|r| Instrument::new(0, Sound::Plugin(Some(Box::new(r))), Velocity::default()))
         .collect();
-    let routing = mix::Mix::stereo([-6.0206; 2]).resolve(2, "main").unwrap();
+    let routing = mix::Mix::stereo([-6.0206; 2]).resolve(2, &[]).unwrap();
     let mut player = Player::prepare(
         48000,
         vec![reader],
         Arc::default(),
         instruments,
         8,
-        &routing,
+        routing.bind(2).unwrap(),
     )
     .unwrap();
     let now = Instant::now();
@@ -284,14 +290,14 @@ fn stereo_playback_uses_only_the_rack_main_levels() {
             )
         })
         .collect();
-    let routing = mix::Mix::stereo([-12.0, -18.0]).resolve(2, "main").unwrap();
+    let routing = mix::Mix::stereo([-12.0, -18.0]).resolve(2, &[]).unwrap();
     let mut player = Player::prepare(
         48000,
         vec![reader],
         Arc::default(),
         instruments,
         4,
-        &routing,
+        routing.bind(2).unwrap(),
     )
     .unwrap();
     assert!(player.engine.set_send_mute(0, Bus::MONITOR, true));
@@ -336,7 +342,7 @@ fn live_group_edits_ramp_at_the_boundary_and_preserve_muted_levels() {
         Arc::default(),
         vec![instrument],
         4,
-        &options.routing,
+        options.routing.bind(2).unwrap(),
     )
     .unwrap();
     let mut mixer = mix::Controller::attach(&mut player);
@@ -380,7 +386,13 @@ fn selected_monitor_plays_alone_and_busy_or_invalid_controls_cannot_change_the_s
         .collect();
     let mut options = options::Options::parse(&args).unwrap();
     let (mut input, reader) = midi::pipe();
-    let mut player = Player::new(48000, vec![reader], Arc::default(), &options.routing).unwrap();
+    let mut player = Player::new(
+        48000,
+        vec![reader],
+        Arc::default(),
+        options.routing.bind(2).unwrap(),
+    )
+    .unwrap();
     let mut mixer = mix::Controller::attach(&mut player);
     let now = Instant::now();
     input.capture(now - Duration::from_secs(1), &[0x90, 69, 127]);
@@ -415,4 +427,102 @@ fn selected_monitor_plays_alone_and_busy_or_invalid_controls_cannot_change_the_s
     player.render(&mut output, now);
     player.render(&mut output, now);
     assert_eq!(peak(&output), 0.0);
+}
+
+#[test]
+fn one_worker_block_drives_distinct_pairs_once_and_preserves_stereo_order() {
+    let args: Vec<_> = "kb --vst3 piano.vst3 --gain 0 --send 1 monitor -20 \
+        --bus output record --send 1 record -40 --pair 3 main --pair 1 record --pair 2 monitor"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let mut options = options::Options::parse(&args).unwrap();
+    assert!(options.routing.bind(5).is_err());
+    let (_input, reader) = midi::pipe();
+    let (remote, mut worker) = crate::plugins::live::simulated(4);
+    let instrument = Instrument::new(
+        0,
+        Sound::Plugin(Some(Box::new(remote))),
+        Velocity::default(),
+    );
+    let mut player = Player::prepare(
+        48000,
+        vec![reader],
+        Arc::default(),
+        vec![instrument],
+        4,
+        options.routing.bind(6).unwrap(),
+    )
+    .unwrap();
+    let mut controller = mix::Controller::attach(&mut player);
+    let mut data = [1.0f32; 24];
+    for i in 0..4 {
+        if i == 2 {
+            controller
+                .command(&mut options, "master monitor mute")
+                .unwrap();
+        }
+        player.render(&mut data, Instant::now());
+        worker
+            .step(|ticket, _, samples| {
+                assert_eq!(ticket.start, 4 * i);
+                samples.fill([0.5, -0.125]);
+                Ok(())
+            })
+            .unwrap();
+        if i == 0 {
+            assert_eq!(data, [0.0; 24]);
+            continue;
+        }
+        for (n, frame) in data.as_chunks::<6>().0.iter().enumerate() {
+            let ramp = match i {
+                1 => 1.0,
+                2 => (3 - n) as f32 / 4.0,
+                _ => 0.0,
+            };
+            // Only Main clips. Its clamp and the Monitor ramp must leave
+            // the quieter recording bus unchanged.
+            let expected = [0.005, -0.00125, 0.05 * ramp, -0.0125 * ramp, 0.25, -0.125];
+            for (&actual, expected) in frame.iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-6);
+            }
+        }
+    }
+}
+
+#[test]
+fn sparse_pair_assignment_clears_unused_channels_and_rejects_partial_frames() {
+    let args = ["kb", "--pair", "2", "monitor"].map(String::from);
+    let options = options::Options::parse(&args).unwrap();
+    assert!(options.routing.bind(2).is_err());
+    let (mut input, reader) = midi::pipe();
+    let mut player = Player::new(
+        48000,
+        vec![reader],
+        Arc::default(),
+        options.routing.bind(7).unwrap(),
+    )
+    .unwrap();
+    let now = Instant::now();
+    input.capture(now - Duration::from_secs(1), &[0x90, 69, 127]);
+    let mut total = 0;
+    for frames in [128, 13, 257, 96] {
+        let mut data = vec![i16::MAX; frames * 7];
+        player.render(&mut data, now);
+        total += frames;
+        assert_eq!(player.engine.sample(), total as u64);
+        assert!(data.iter().any(|&v| v != 0));
+        for &[a, b, l, r, c, d, e] in data.as_chunks::<7>().0 {
+            assert_eq!([a, b, c, d, e], [0; 5]);
+            assert_eq!(l, r);
+        }
+    }
+    let mut partial = [1.0f32; 15];
+    player.render(&mut partial, now);
+    assert_eq!(partial, [0.0; 15]);
+    assert!(player.controls.failed.load(Ordering::Acquire));
+    let mut after = [1.0f32; 14];
+    player.render(&mut after, now);
+    assert_eq!(after, [0.0; 14]);
+    assert_eq!(player.engine.sample(), total as u64);
 }

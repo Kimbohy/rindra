@@ -1,4 +1,5 @@
 use super::mix::{Mix, Routing, Setup};
+use crate::audio::stream::Pair;
 use crate::plugins::live::Plugin;
 use rindra_core::{Curve, Velocity};
 use std::path::PathBuf;
@@ -9,7 +10,6 @@ pub(super) struct Options<'a> {
     pub layers: Vec<Spec>,
     pub roots: Vec<PathBuf>,
     pub mix: Mix,
-    pub listen: String,
     pub routing: Routing,
 }
 
@@ -52,6 +52,7 @@ impl<'a> Options<'a> {
         let mut layers = Vec::new();
         let mut gains = Vec::new();
         let mut listen = None;
+        let mut pairs = Vec::new();
         let mut setup = Vec::new();
         while let Some((flag, tail)) = rest.split_first() {
             let Some((value, tail)) = tail.split_first() else {
@@ -72,7 +73,14 @@ impl<'a> Options<'a> {
                     rack = Some(PathBuf::from(value))
                 }
                 "--plugins" => roots.push(PathBuf::from(value)),
-                "--mix" if listen.is_none() => listen = Some(value.clone()),
+                "--mix" if listen.is_none() => listen = Some(value.as_str()),
+                "--pair" => {
+                    let Some((name, tail)) = rest.split_first() else {
+                        return Err("Use --pair N MIX.".into());
+                    };
+                    pairs.push((value.parse()?, name.as_str()));
+                    rest = tail;
+                }
                 "--bus" | "--master" => {
                     let Some((arg, tail)) = rest.split_first() else {
                         return Err(format!("Missing second argument for {flag}."));
@@ -177,20 +185,26 @@ impl<'a> Options<'a> {
         for edit in setup {
             mix.configure(edit)?;
         }
-        let listen = listen.unwrap_or_else(|| "main".into());
+        if let Some(name) = listen {
+            if !pairs.is_empty() {
+                return Err(
+                    "Choose either --mix NAME or explicit --pair N MIX assignments.".into(),
+                );
+            }
+            pairs.push((Pair::default(), name));
+        }
         let instruments = if layers.is_empty() {
             ids.len()
         } else {
             layers.len()
         };
-        let routing = mix.resolve(instruments, &listen)?;
+        let routing = mix.resolve(instruments, &pairs)?;
         Ok(Self {
             ids,
             frames,
             layers,
             roots,
             mix,
-            listen,
             routing,
         })
     }
@@ -249,6 +263,15 @@ mod tests {
             "a --send 1 main off --send 1 main off",
             "a --send 1 main off --send 1 main unmute",
             "a --mix main --mix monitor",
+            "a --pair",
+            "a --pair 1",
+            "a --pair 0 monitor",
+            "a --pair 1 missing",
+            "a --pair 1 main --pair 1 monitor",
+            "a --pair 1 main --pair 2 main",
+            "a --pair 1 main --mix monitor",
+            "a --mix main --pair 2 monitor",
+            "a --bus group keys --pair 1 main --pair 2 keys",
             "a --plugins test",
             "a --rack x --vst3 A.vst3",
             "a --vst3 A.vst3 --rack x",

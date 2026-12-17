@@ -19,7 +19,9 @@ fn run(args: &[String]) -> Result<(), String> {
             {
                 println!("  rindra play OUTPUT INPUT [INPUT ...] [--frames N] [--vst3 BUNDLE ...]");
                 println!("  rindra play OUTPUT INPUT [INPUT ...] --rack FILE.rindra [--plugins PATH ...]");
-                println!("      Choose one stereo feed with --mix NAME (default main).");
+                println!("      Default · main on pair 1. Use --mix NAME for another mix on pair 1.");
+                println!("      Or repeat --pair N MIX for explicit assignments, e.g. --pair 1 main --pair 2 monitor.");
+                println!("      Pair 1 uses channels 1–2, pair 2 uses 3–4. Unassigned channels are silent.");
                 println!("      Setup · --bus group|monitor|output NAME  --send SOURCE BUS DB|mute|unmute|off");
                 println!("      Live · mix  send SOURCE BUS DB|mute|unmute  master BUS DB|mute|unmute");
                 println!("      Set initial masters with --master BUS DB|mute|unmute.");
