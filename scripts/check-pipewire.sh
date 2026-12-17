@@ -155,7 +155,13 @@ if [[ ${1:-} == --pairs ]]; then
     unset 'children[-1]'
     finish_recording "$recorder"
     finish_recording "$original"
-    python3 scripts/check-pairs.py "$tmp/pairs.f32" "$tmp/spare.f32"
+    if ! python3 scripts/check-pairs.py "$tmp/pairs.f32" "$tmp/spare.f32"; then
+        # Keep the evidence from intermittent failures before cleanup runs.
+        evidence=$(mktemp -d target/rindra-pairs.XXXXXX)
+        cp "$tmp"/{pairs.f32,spare.f32,pipewire.log,policy.log} "$evidence/"
+        echo "Saved failed recordings and daemon logs in $evidence" >&2
+        exit 1
+    fi
 else
     timeout 10s "$binary" check "$id" --frames 128 >"$tmp/disconnect.log" 2>&1 &
     probe=$!
