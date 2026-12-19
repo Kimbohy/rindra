@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, FromSample, SampleFormat, SizedSample, StreamConfig};
 
-use super::{BACKEND, outputs};
+use super::{BACKEND, Direction, devices};
 
 // PipeWire's SPA_AUDIO_MAX_CHANNELS. Bound the native adapter's scratch
 // space independently of the number of logical buses in a rack.
@@ -62,7 +62,9 @@ pub(super) struct Endpoint {
 }
 
 pub(super) fn prepare(id: &str, frames: Option<u32>) -> Result<Endpoint, String> {
-    let mut matches = outputs()?.into_iter().filter(|o| o.id.to_string() == id);
+    let mut matches = devices(Direction::Playback)?
+        .into_iter()
+        .filter(|o| o.id.to_string() == id);
     let output = matches.next().ok_or_else(|| {
         format!("Output '{id}' is unavailable. Main stays silent. Run rindra outputs.")
     })?;

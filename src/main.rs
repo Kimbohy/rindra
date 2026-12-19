@@ -36,6 +36,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             #[cfg(feature = "audio")]
             {
+                println!("  rindra audio-inputs                List console return inputs");
                 println!("  rindra outputs                     List available audio outputs");
                 println!("  rindra check <ID> [--frames N] [--tone] [--pair N]");
                 println!(
@@ -60,13 +61,15 @@ fn run(args: &[String]) -> Result<(), String> {
             Err("MIDI support is disabled. Build with --features midi.".into())
         }
         #[cfg(feature = "audio")]
-        [cmd] if cmd == "outputs" => audio::list(),
+        [cmd] if cmd == "outputs" => audio::list(audio::Direction::Playback),
+        #[cfg(feature = "audio")]
+        [cmd] if cmd == "audio-inputs" => audio::list(audio::Direction::Capture),
         #[cfg(feature = "audio")]
         [cmd, id, options @ ..] if cmd == "check" => audio::check(id, options),
         #[cfg(feature = "audio")]
         [cmd] if cmd == "check" => Err("Choose an output ID from rindra outputs.".into()),
         #[cfg(not(feature = "audio"))]
-        [cmd, ..] if cmd == "outputs" || cmd == "check" => {
+        [cmd, ..] if matches!(cmd.as_str(), "outputs" | "audio-inputs" | "check") => {
             Err("Audio support is disabled. Build with --features audio.".into())
         }
         _ => Err("Unknown command or arguments. Run rindra --help.".into()),
