@@ -13,11 +13,11 @@ For a custom layout, start with [`MixPlan::default()`](../crates/rindra-core/src
 - Call `Engine::process`, then `mix_outputs` once per interval with worker results in stable rack order. Provide the console separately. A missing worker contributes silence across all mixes. Panic invalidates instrument audio while leaving the private input available.
 - A `BusOutput` binds a logical mix to a caller-owned stereo buffer for the interval. An unassigned buffer is cleared. Omitting a bus keeps its controls available. Output bindings belong to the caller and never change the graph. Group handles and mismatched bus roles are rejected.
 
-Run `cargo test --locked -p rindra-core` for the [tested example](../crates/rindra-core/src/mixer/plan.rs), [strip and master tests](../crates/rindra-core/tests/mixer.rs) and [routing tests](../crates/rindra-core/tests/buses.rs). These use in-memory signals. Multi-output hardware and live console capture still need separate checks.
+Run `cargo test --locked -p rindra-core` for the [tested example](../crates/rindra-core/src/mixer/plan.rs), [strip and master tests](../crates/rindra-core/tests/mixer.rs) and [routing tests](../crates/rindra-core/tests/buses.rs). These use in-memory signals. The [PipeWire tests](pipewire-baseline.md#independent-stereo-pairs) use virtual devices. Physical routing still needs separate checks.
 
 ## Live mixer in the CLI
 
-The [player](../src/audio/play/mod.rs) prepares a plan from the [rack](project-storage.md#implemented-rack-snapshots) and [startup options](../README.md#mix-instruments-and-monitors). New instruments have independent Main and Monitor sends at the same initial level. A custom send starts at the level given for that route. Each launch defaults to `main` on pair 1. Unassigned mixes stay editable. The CLI accepts monitor-only return routes but has no live console capture.
+The [player](../src/audio/play/mod.rs) prepares a plan from the [rack](project-storage.md#implemented-rack-snapshots) and [startup options](../README.md#mix-instruments-and-monitors). New instruments have independent Main and Monitor sends at the same initial level. A custom send starts at the level given for that route. Each launch defaults to `main` on pair 1. Unassigned mixes stay editable.
 
 The [controller](../src/audio/play/mix/controls.rs) resolves names and converts dB to linear gain outside the audio callback. It queues up to 32 fixed-size edits and updates the in-memory rack only when the queue accepts an edit. At each block boundary the callback applies the edits waiting at that point. Routing changes require a new launch.
 
@@ -27,7 +27,19 @@ The [controller](../src/audio/play/mix/controls.rs) resolves names and converts 
 
 The [native stream](../src/audio/stream.rs) uses the endpoint's default channel count, from 2 to 64. The upper bound follows PipeWire's `SPA_AUDIO_MAX_CHANNELS` and limits only simultaneous device channels. The player preallocates a stereo buffer per assignment. Once per interval, it passes the active portions of all buffers to `mix_outputs` together. Each worker block is consumed once. Each mix is clamped independently to ±0.25 and written to the selected channels. All other channels are cleared on every callback.
 
-Device loss stops the stream. Reassign explicitly at the next launch. The [four-channel test](pipewire-baseline.md#independent-stereo-pairs) exercises both mixes and verifies the new mapping after removing a virtual device. Independently clocked devices still require drift and latency tests.
+Output loss stops the stream. Reassign explicitly at the next launch. The [four-channel test](pipewire-baseline.md#independent-stereo-pairs) exercises both mixes and verifies the new mapping after removing a virtual device. Independently clocked devices still require drift and latency tests.
+
+### Live console return
+
+The [console input](../README.md#monitor-the-console-return) is optional. The [player](../src/audio/play/capture.rs) opens it only when this launch names one input and the routing includes a direct send to an assigned monitor. Saved sends alone leave capture off. A mute keeps the stream open and draining. Panic clears instrument voices independently of the return.
+
+- `audio-inputs` lists named input-only endpoints. This excludes synthetic defaults and output devices that expose loopback as duplex. PipeWire may also list virtual sources and recording clients. Confirm the actual console ID. An ambiguous or missing ID leaves the return offline.
+- Use the device's default channel count (1–64) and sample rate. The rate must match playback. Capture accepts f32, i16, i24 and i32. A stereo pair uses consecutive channels, starting at 1, 3 and so on. Mono is duplicated when the pair option is omitted. A frame with either sample nonfinite becomes silence.
+- Each attempt owns a [bounded ring](../src/audio/play/capture/queue.rs) of 32,768 stereo frames. The input publishes whole blocks up to 8,192 frames. The return starts once the queue holds the requested block plus a reserve equal to the larger of the last input and current output block sizes. The callbacks never wait for one another. The player supplies the return separately to `mix_outputs`, even when several monitors receive it.
+- On underflow, overflow or a reported input xrun the reader discards queued frames, supplies silence and rebuilds the reserve. If the queue exceeds the current request plus twice the reserve, the reader drops the oldest frames to keep one reserve. `mix` reports these resets and input xruns for the current attempt. This bounds delay but cannot correct clock drift. Independent clocks can cause audible gaps or skips.
+- The control thread watches for input errors and stopped callbacks. It allows six seconds for the first block, then the longer of half a second or three input periods. A failed stream stays offline. Instruments continue while a background thread handles `retry return` for the original ID. The output switches to a fresh queue at a block boundary. The control thread reclaims the old queue.
+
+The [recorded isolation test](pipewire-baseline.md#monitor-only-console-return) covers mute, Panic, a missing source, a spare source and a replacement. Physical return latency and long runs on separate clocks are still unmeasured.
 
 ## Use the same project at home and on stage
 

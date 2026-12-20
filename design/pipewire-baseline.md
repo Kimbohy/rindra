@@ -85,3 +85,24 @@ The final four runs at 48 kHz observed 128 frames per callback, zero over-budget
 One earlier run reported unequal left and right sine samples within a pair. The original temporary recording was gone before the affected frame could be identified. The exact comparison passed in 21 subsequent playback and removal trials, including the four above. A separate 100-trial check with `pw-play` also found no mismatch. The cause remains open. For unequal channels the script now reports the file, pair, count and frame range. If the recording check fails, the script saves both four-channel f32 files and the PipeWire and WirePlumber logs under `target/rindra-pairs.*`.
 
 The device list uses the channel count reported by CPAL. On this machine a virtual sink with four positions and no explicit `audio.channels` property appeared as stereo. Check the active device profile and verify the sockets with a quiet tone. Physical output wiring, simultaneous devices with separate clocks and Windows playback remain unverified.
+
+## Monitor-only console return
+
+On 28 December 2026 the [performance test](../src/audio/play/capture/performance.rs) at `a880a38` used a virtual four-channel console, a spare source, a MIDI keyboard and a four-channel sink on the same private PipeWire server. It requires `pw-play` in addition to the keyboard test prerequisites. No physical input or output is needed.
+
+```sh
+cargo build --locked --release --workspace --all-features
+./scripts/check-pipewire.sh --return
+RINDRA_TEST_RETURN_FRAMES=128 ./scripts/check-pipewire.sh --return
+```
+
+1. The keyboard plays A4 on both Main (1–2) and Monitor (3–4). The console sends 1,200 Hz left and 1,600 Hz right on its second pair to Monitor at −6.0206 dB. Both the unused input pair and the spare source carry 3,600 Hz.
+2. The test mutes and restores the return send. Panic leaves only the console. During another held A4, removing the source leaves only the keyboard. The player reports the input offline.
+3. A new source with the original ID plays 1,800 and 2,200 Hz. It must stay silent through Panic and a fresh A4 until `retry return`. The new tones then join the held note. Panic leaves those tones and muting the Monitor master silences them.
+4. The [recording check](../scripts/check-return.py) compares the Main channels and checks every sample against the sine instrument, including its attack, to a tolerance of 0.000001. It subtracts Main from Monitor and measures the stereo tones in 25 ms windows. Each expected state must last at least 125 ms. The check also rejects the 3,600 Hz signal above 0.001 peak amplitude.
+
+All four default test runs at 48 kHz and 256 frames passed. The player observed 906, 901, 903 and 905 callbacks. The worst renders were 0.044, 0.126, 0.059 and 0.072 ms respectively. It reported zero over-budget renders and zero output xruns. The sampled input counters showed zero resets and zero xruns. The 256-frame setting applies to this test only.
+
+**Open timing issue at 128 frames.** The final five trials passed. In two earlier recordings, Main skipped ahead by 128 frames and the next block was silent on all four channels. One gap occurred before source removal and one after it. The player reported zero output xruns in both cases. The preliminary tone check also failed intermittently with no capture running. During one such failure `pw-top` showed two errors on the player node. The cause of the gaps remains open. A zero xrun count alone cannot establish continuity.
+
+A failed `--return` run keeps available recordings and logs in `target/rindra-return.*`. Compare `console.f32` (interleaved Main L/R and Monitor L/R) with `player.log`, the daemon logs and `graph.log` when `pw-top` is installed. `monitor.f32` contains the initial pair test. These virtual tests do not establish physical wiring, independent clock behavior, round-trip latency or Windows playback.

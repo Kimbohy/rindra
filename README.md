@@ -2,7 +2,7 @@
 
 A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards. Send [independent mixes](#assign-stereo-output-pairs) to separate stereo pairs on one device. Each plugin instance runs in its own worker. [Save and reopen racks](#save-and-reopen-a-rack) and retry individual failed instruments. Debian uses ALSA and PipeWire. The Rust code passed a Windows x64 target check on Linux with native SQLite compilation bypassed. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
+**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards. Send [independent mixes](#assign-stereo-output-pairs) to separate stereo pairs on one device and add a [private console return](#monitor-the-console-return). Each plugin instance runs in its own worker. [Save and reopen racks](#save-and-reopen-a-rack) and retry individual failed instruments. Debian uses ALSA and PipeWire. The Rust code passed a Windows x64 target check on Linux with native SQLite compilation bypassed. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
 
 ## Find native VST3 plugins
 
@@ -93,7 +93,7 @@ To control two instruments together on Main, route them through a group. Removin
 Mixer setup options apply in order after Rindra creates or loads the rack.
 
 - `--bus` takes a type (`group`, `monitor` or `output`) and a unique name. Start with a letter and use letters, digits, hyphens or underscores. Names are case-sensitive. New buses have no sends.
-- `--send SOURCE BUS DB` adds a route or changes its level. Use instrument numbers starting at 1 in layer order (keyboard order for sine) or a group name. Each send has its own level. Use `off` to remove a route. The reserved source `return` can feed monitors only. Console capture is still pending.
+- `--send SOURCE BUS DB` adds a route or changes its level. Use instrument numbers starting at 1 in layer order (keyboard order for sine) or a group name. Each send has its own level. Use `off` to remove a route. The reserved source `return` can feed monitors only.
 - `--master BUS DB` sets the level of the whole bus. For masters and sends, use −60 through 0 dB, or `mute` and `unmute` on existing controls. Changing a muted level leaves it muted.
 - `--mix NAME` plays a single output or monitor on pair 1. Groups feed other buses and cannot be selected directly.
 
@@ -114,6 +114,23 @@ Each `--pair N MIX` assigns one output or monitor to one stereo pair for this la
 
 If the device disappears, playback stops. Run `rindra outputs` again, check the new connections and restart with the chosen ID and assignments. To swap the two mixes, use `--pair 2 main --pair 1 monitor`. Simultaneous playback across separate devices is still pending.
 
+### Monitor the console return
+
+Capture starts **off on every launch**, including when you reopen a rack with a saved return send. To hear the band in headphones, check that the monitor pair feeds only the headphones. Start at low volume. This example sends Main to outputs 1–2 and Monitor to 3–4.
+
+```sh
+./target/release/rindra audio-inputs
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --frames 256 \
+  --pair 1 main --pair 2 monitor \
+  --return 'AUDIO_ID' --send return monitor -18
+```
+
+Use the console's ID from `audio-inputs` for `AUDIO_ID`. The keyboard's `INPUT_ID` comes from `inputs`. Choose an audio input at the output's sample rate. Rindra takes channels 1–2 by default or copies a mono input to both sides. Add `--return-pair 2` for input channels 3–4. With only one stereo output wired to headphones, replace both output assignments with `--mix monitor`.
+
+The return needs a send to at least one assigned monitor. It cannot feed Main, groups or other public outputs. Type `send return monitor mute` to silence that send and `send return monitor unmute` to restore it. Muting leaves capture open. Panic clears the instruments and leaves the return audible. Quit to close the input.
+
+If the input goes offline, instruments keep playing. Check the connection and type `retry return` to reopen the same ID. A different ID requires a new launch. See the [recorded isolation test](design/pipewire-baseline.md#monitor-only-console-return) for buffer settings and limitations.
+
 ### Save and reopen a rack
 
 While playing VST3 instruments, type **save Sunday Session.rindra** and press Enter. Use the path as written, without shell quotes. Wait for **Saved rack**. Each save creates a new file. Choose a different name to keep another version.
@@ -127,7 +144,7 @@ To reopen it, provide the local output and the same number of MIDI inputs in the
 
 The rack stores each prepared patch, input position and velocity range, plus all buses, sends, levels and mutes accepted before the save command. Rindra opens schema 1 racks by copying each instrument's old gain to independent Main and Monitor sends. Saving writes a new schema 2 file and leaves the original intact.
 
-Live transpose resets on open. Device IDs, buffer size, plugin locations and the `--mix` or `--pair` choices stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
+Live transpose resets on open. Device IDs, buffer size, plugin locations, output assignments and the console input selection stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
 
 Rindra checks the class ID, vendor and version. A missing or ambiguous match stays offline. An offline layer keeps its saved patch when you save a copy. A new layer without a successful patch capture prevents saving the rack. Check the reported instrument, restore its bundle and retry it. An instrument that cannot capture state may still play. The preview captures patches during preparation and has no live editor, automatic drafts or overwrite command. See the [storage limits and verification](design/project-storage.md#implemented-rack-snapshots).
 
@@ -137,7 +154,8 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 
 | Command | Result |
 |---|---|
-| `mix` | List output pairs, bus masters, sends and mute states. |
+| `mix` | List output pairs, bus masters, sends, mute states and console status. An open return shows its source, rate, buffer resets and input xruns. |
+| `retry return` | Reopen the console input chosen at launch after an input failure. |
 | `send 2 monitor -24` | Set instrument 2's Monitor send to −24 dB. A group name can replace the instrument number. |
 | `master main mute` | Silence Main. Use `master main unmute` to restore it. Both `send` and `master` accept a level, `mute` or `unmute`. |
 | `save FILE.rindra` | Write and verify a new VST3 rack in the background. |
