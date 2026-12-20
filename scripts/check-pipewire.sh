@@ -10,17 +10,24 @@ if [[ ${1:-} != --isolated ]]; then
     exec dbus-run-session -- bash "$0" --isolated "$@"
 fi
 shift
-if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play && $1 != --vst3 && $1 != --pairs ) ]]; then
-    echo "Usage: $0 [--play|--vst3|--pairs]" >&2
+if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play && $1 != --vst3 && $1 != --pairs && $1 != --return ) ]]; then
+    echo "Usage: $0 [--play|--vst3|--pairs|--return]" >&2
     exit 1
 fi
 binary=./target/release/rindra
 test -x "$binary" || { echo "Build the release audio binary first." >&2; exit 1; }
 tmp=$(mktemp -d)
 children=()
+mode=${1:-}
 cleanup() {
+    local status=$?
     for pid in "${children[@]}"; do kill "$pid" 2>/dev/null || true; done
     wait || true
+    if [[ $mode == --return && $status -ne 0 ]]; then
+        evidence=$(mktemp -d target/rindra-return.XXXXXX)
+        find "$tmp" -maxdepth 1 -type f \( -name '*.log' -o -name '*.f32' \) -exec cp -t "$evidence" {} +
+        echo "Saved console test recordings and logs in $evidence" >&2
+    fi
     rm -rf -- "$tmp"
 }
 trap cleanup EXIT
@@ -50,7 +57,16 @@ channels=2
 positions="FL FR"
 last=FR
 pair=1
-if [[ ${1:-} == --pairs ]]; then
+frames=128
+if [[ $mode == --return ]]; then
+    command -v pw-play >/dev/null || { echo "Missing pw-play" >&2; exit 1; }
+    frames=${RINDRA_TEST_RETURN_FRAMES:-256}
+    if command -v pw-top >/dev/null; then
+        stdbuf -oL pw-top --batch-mode >"$tmp/graph.log" 2>&1 &
+        children+=("$!")
+    fi
+fi
+if [[ $mode == --pairs || $mode == --return ]]; then
     channels=4
     positions="FL FR RL RR"
     last=RR
@@ -81,7 +97,7 @@ finish_recording() {
 }
 
 record monitor
-timeout 10s "$binary" check "$id" --tone --frames 128 --pair "$pair"
+timeout 10s "$binary" check "$id" --tone --frames "$frames" --pair "$pair"
 finish_recording "$recorder"
 
 python3 - "$tmp/monitor.f32" "$channels" <<'PY'
@@ -107,7 +123,7 @@ if starts[1] - starts[0] != 36000:
 print("PASS stereo level, duration and channel order")
 PY
 
-if [[ ${1:-} == --play ]]; then
+if [[ $mode == --play ]]; then
     record keyboard
     RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
         --features audio,midi private_keyboard_performance -- --ignored --nocapture
@@ -115,7 +131,7 @@ if [[ ${1:-} == --play ]]; then
     python3 scripts/check-keyboard.py "$tmp/keyboard.f32"
 fi
 
-if [[ ${1:-} == --vst3 ]]; then
+if [[ $mode == --vst3 ]]; then
     export RINDRA_TEST_SYNTH="${RINDRA_TEST_SYNTH:-/usr/lib/vst3/Nekobi.vst3}"
     test -e "$RINDRA_TEST_SYNTH" || { echo "Set RINDRA_TEST_SYNTH to an absolute synth bundle path." >&2; exit 1; }
     export RINDRA_TEST_MARKER="$tmp/attack-ms"
@@ -126,11 +142,21 @@ if [[ ${1:-} == --vst3 ]]; then
     python3 scripts/check-live.py "$tmp/live.f32" "$RINDRA_TEST_MARKER"
 fi
 
+if [[ $mode == --return ]]; then
+    record console
+    RINDRA_TEST_PLAYER="$binary" RINDRA_TEST_RETURN_FRAMES="$frames" \
+        timeout 60s cargo test --locked --release -p rindra --features audio,midi \
+        private_console_return -- --ignored --nocapture 2>&1 | tee "$tmp/player.log"
+    finish_recording "$recorder"
+    python3 scripts/check-return.py "$tmp/console.f32"
+    exit 0
+fi
+
 create_sink rindra-spare
 node=$(pw-dump | python3 -c 'import json,sys
 print(next(n["id"] for n in json.load(sys.stdin)
            if n.get("info", {}).get("props", {}).get("node.name") == "rindra-test-sink"))')
-if [[ ${1:-} == --pairs ]]; then
+if [[ $mode == --pairs ]]; then
     # An invalid device assignment must fail before even trying to open MIDI.
     if "$binary" play "$id" missing-input --pair 3 monitor >"$tmp/invalid.log" 2>&1; then exit 1; fi
     grep -q 'Cannot use pair 3' "$tmp/invalid.log"
