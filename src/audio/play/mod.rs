@@ -1,4 +1,5 @@
 //! Route each input to one or more independent instruments.
+mod capture;
 mod mix;
 mod options;
 mod rack;
@@ -34,6 +35,7 @@ enum Action {
     Mixer(String),
     Save(PathBuf),
     Retry(usize),
+    RetryReturn,
 }
 
 impl Controls {
@@ -50,6 +52,11 @@ impl Controls {
                 {
                     if actions.try_send(Action::Mixer(cmd.into())).is_err() {
                         eprintln!("Busy. Mixer command skipped, try again.");
+                    }
+                }
+                "retry return" => {
+                    if actions.try_send(Action::RetryReturn).is_err() {
+                        eprintln!("Busy. Try again.");
                     }
                 }
                 cmd if cmd.starts_with("retry ") => match cmd[6..].trim().parse() {
@@ -74,7 +81,7 @@ impl Controls {
                 {
                     Some(shift @ -48..=48) => self.transpose.store(shift, Ordering::Release),
                     _ => eprintln!(
-                        "Use mix, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N or quit."
+                        "Use mix, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
                     ),
                 },
             }
@@ -144,6 +151,18 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             playback,
         )?
     };
+    let mut capture = options
+        .capture
+        .take()
+        .map(|request| capture::Session::attach(&mut player, request, options.frames));
+    if let Some(session) = &mut capture {
+        session.retry();
+    }
+    let show_capture = |session: &Option<capture::Session>| match session {
+        Some(session) => session.show(),
+        None => println!("Console return · off"),
+    };
+    show_capture(&capture);
     let mut recovery = recovery::Recovery::attach(&mut player);
     let mut faders = mix::Controller::attach(&mut player);
     let (actions, commands) = mpsc::sync_channel(8);
@@ -166,11 +185,21 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             return Err("Live render failed or callback exceeded the prepared size. Try a larger --frames value.".into());
         }
         inputs.poll()?;
+        if let Some(session) = &mut capture {
+            session.poll();
+        }
         recovery.poll(&mut options, &mut processes);
         let quit = controls.quit.load(Ordering::Acquire);
         while let Ok(action) = commands.try_recv() {
             match action {
+                Action::RetryReturn => match &mut capture {
+                    Some(session) => session.retry(),
+                    None => eprintln!("Capture is off. Choose --return AUDIO_ID at startup."),
+                },
                 Action::Mixer(cmd) => {
+                    if cmd == "mix" {
+                        show_capture(&capture);
+                    }
                     if let Err(error) = faders.command(&mut options, &cmd) {
                         eprintln!("{error}");
                     }
@@ -237,6 +266,7 @@ struct Player {
     discard_through: Option<Instant>,
     recovery: Option<recovery::Port>,
     faders: Option<mix::Port>,
+    capture: Option<capture::Port>,
 }
 
 impl Player {
@@ -319,6 +349,7 @@ impl Player {
             discard_through: None,
             recovery: None,
             faders: None,
+            capture: None,
         })
     }
 
@@ -442,8 +473,9 @@ impl Player {
             out.bus = Some(feed.bus);
             out.samples = &mut feed.samples[..frames];
         }
+        let console = self.capture.as_mut().and_then(|port| port.block(frames));
         self.engine
-            .mix_outputs(start, blocks, frames, None, outputs)?;
+            .mix_outputs(start, blocks, frames, console, outputs)?;
         self.apply_replacement();
         Ok(())
     }

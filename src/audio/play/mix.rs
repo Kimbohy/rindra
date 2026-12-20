@@ -93,6 +93,13 @@ impl Change {
 }
 
 impl Routing {
+    pub fn has_return_output(&self) -> bool {
+        self.changes.iter().any(|c| {
+            matches!(c.source, Some(MixSource::ConsoleReturn))
+                && self.outputs.iter().any(|o| o.bus == c.bus)
+        })
+    }
+
     pub fn bind(&self, channels: usize) -> Result<Playback<'_>, String> {
         for output in &self.outputs {
             output.pair.validate(channels)?;

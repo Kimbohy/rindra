@@ -437,11 +437,13 @@ mod tests {
         let args: Vec<_> = "keyboard --vst3 test.vst3 --bus group keys --bus monitor drummer \
             --bus output recording --send 1 main off --send 1 keys -9.5 --send keys main 0 \
             --send keys recording -12 --send 1 drummer -21 --send return drummer -18 \
-            --master drummer mute --pair 2 drummer --pair 1 recording"
+            --master drummer mute --pair 2 drummer --pair 1 recording \
+            --return local-console --return-pair 2"
             .split_whitespace()
             .map(String::from)
             .collect();
         let mut options = Options::parse(&args).unwrap();
+        assert_eq!(options.capture.as_ref().unwrap().id, "local-console");
         options.layers[0] = fixture();
         let (_writer, reader) = crate::midi::pipe();
         let mut player = Player::new(
@@ -473,6 +475,7 @@ mod tests {
         assert_eq!(copy.routing.outputs.len(), 1);
         assert_eq!(copy.routing.outputs[0].name, "main");
         assert_eq!(copy.routing.outputs[0].pair.first(), 0);
+        assert!(copy.capture.is_none());
         assert_eq!(copy.mix, accepted);
         assert_ne!(copy.mix, options.mix);
         assert_eq!(copy.layers[0].plugin.snapshot, fixture().plugin.snapshot);

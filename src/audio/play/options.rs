@@ -1,3 +1,4 @@
+use super::capture::Request;
 use super::mix::{Mix, Routing, Setup};
 use crate::audio::stream::Pair;
 use crate::plugins::live::Plugin;
@@ -7,6 +8,7 @@ use std::path::PathBuf;
 pub(super) struct Options<'a> {
     pub ids: &'a [String],
     pub frames: Option<u32>,
+    pub capture: Option<Request>,
     pub layers: Vec<Spec>,
     pub roots: Vec<PathBuf>,
     pub mix: Mix,
@@ -52,6 +54,8 @@ impl<'a> Options<'a> {
         let mut layers = Vec::new();
         let mut gains = Vec::new();
         let mut listen = None;
+        let mut capture_id = None;
+        let mut capture_pair = None;
         let mut pairs = Vec::new();
         let mut setup = Vec::new();
         while let Some((flag, tail)) = rest.split_first() {
@@ -74,6 +78,15 @@ impl<'a> Options<'a> {
                 }
                 "--plugins" => roots.push(PathBuf::from(value)),
                 "--mix" if listen.is_none() => listen = Some(value.as_str()),
+                "--return"
+                    if capture_id.is_none() && !value.is_empty() && !value.starts_with("--") =>
+                {
+                    capture_id = Some(value.clone());
+                }
+                "--return-pair" if capture_pair.is_none() => capture_pair = Some(value.parse()?),
+                "--return" | "--return-pair" => {
+                    return Err("Use --return AUDIO_ID [--return-pair N] once.".into());
+                }
                 "--pair" => {
                     let Some((name, tail)) = rest.split_first() else {
                         return Err("Use --pair N MIX.".into());
@@ -199,9 +212,20 @@ impl<'a> Options<'a> {
             layers.len()
         };
         let routing = mix.resolve(instruments, &pairs)?;
+        if capture_pair.is_some() && capture_id.is_none() {
+            return Err("Use --return-pair with --return AUDIO_ID.".into());
+        }
+        if capture_id.is_some() && !routing.has_return_output() {
+            return Err("Route the return to an assigned monitor with --send return monitor DB and --mix monitor or --pair N monitor.".into());
+        }
+        let capture = capture_id.map(|id| Request {
+            id,
+            pair: capture_pair,
+        });
         Ok(Self {
             ids,
             frames,
+            capture,
             layers,
             roots,
             mix,
@@ -251,6 +275,12 @@ mod tests {
             "a --bus group keys --send 1 keys 0 --send keys main 6",
             "a --bus group keys --send return keys 0 --send keys main 0",
             "a --send return main -60",
+            "a --return-pair 1",
+            "a --return source --mix monitor",
+            "a --return source --send return monitor -6",
+            "a --return source --send return main -6",
+            "a --return source --return other --send return monitor -6 --mix monitor",
+            "a --return source --return-pair 1 --return-pair 2 --send return monitor -6 --mix monitor",
             "a --send monitor main 0",
             "a --send 1 missing 0",
             "a --send 2 monitor 0",

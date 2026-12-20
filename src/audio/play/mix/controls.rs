@@ -113,12 +113,7 @@ impl Mix {
             println!("  master {} · {} · {role}", b.name, b.master);
         }
         for s in &self.sends {
-            let status = if s.from == "return" {
-                " · capture unavailable"
-            } else {
-                ""
-            };
-            println!("  {} → {} · {}{status}", s.from, s.to, s.level);
+            println!("  {} → {} · {}", s.from, s.to, s.level);
         }
     }
 }
