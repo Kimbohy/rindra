@@ -195,7 +195,6 @@ mod tests {
         midi,
         plugins::live::simulated,
     };
-    use rindra_core::Velocity;
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -204,22 +203,18 @@ mod tests {
         let (mut input, reader) = midi::pipe();
         let (live, mut first) = simulated(8);
         let (failed, _dead) = simulated(8);
-        let layers = [live, failed]
-            .into_iter()
-            .map(|remote| {
-                Instrument::new(
-                    0,
-                    Sound::Plugin(Some(Box::new(remote))),
-                    Velocity::default(),
-                )
-            })
-            .collect();
-        let args: Vec<_> = "kb --vst3 piano.vst3 --gain 0 --vst3 pad.vst3 \
+        let args: Vec<_> = "kb --vst3 piano.vst3 --gain 0 --vst3 pad.vst3 --keys 60 60 \
             --bus group keys --send 2 main off --send 2 keys -40 --send keys main 0"
             .split_whitespace()
             .map(String::from)
             .collect();
         let mut options = Options::parse(&args).unwrap();
+        let layers = options
+            .layers
+            .iter()
+            .zip([live, failed])
+            .map(|(spec, remote)| Instrument::plugin(spec, Some(Box::new(remote))))
+            .collect();
         let mut player = Player::prepare(
             48000,
             vec![reader],
@@ -240,6 +235,13 @@ mod tests {
             }
             if matches!(i, 12 | 13 | 15) {
                 input.capture(now, &[0x80, 60, 0]);
+            }
+            // The replacement must still ignore notes outside its single key.
+            if i == 12 {
+                input.capture(now, &[0x90, 61, 110]);
+            }
+            if i == 13 {
+                input.capture(now, &[0x80, 61, 0]);
             }
             if i == 11 {
                 assert!(player.engine.skipped_layers().count() > 0);
@@ -263,7 +265,12 @@ mod tests {
                 .step(|t, events, audio| {
                     assert_eq!(t.generation, 0);
                     assert_eq!(t.start, i * 8);
-                    assert_eq!(events.len(), usize::from(i == 1 || (11..=15).contains(&i)));
+                    let expected = match i {
+                        12 | 13 => 2,
+                        1 | 11 | 14 | 15 => 1,
+                        _ => 0,
+                    };
+                    assert_eq!(events.len(), expected);
                     audio.fill([0.1; 2]);
                     Ok(())
                 })

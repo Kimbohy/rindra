@@ -12,7 +12,7 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -23,6 +23,8 @@ struct Layer {
     // Schema 1 kept a single Main gain on each layer.
     #[serde(skip_serializing_if = "Option::is_none")]
     gain_db: Option<f32>,
+    // A missing range means all keys only in schemas 1 and 2.
+    keys: Option<[u8; 2]>,
     velocity: [u8; 2],
     class: Class,
     captured_at: u64,
@@ -76,6 +78,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
         layers.push(Layer {
             input: spec.input,
             gain_db: None,
+            keys: Some(spec.keys),
             velocity: spec.velocity,
             class: snap.class.clone(),
             captured_at: snap.captured_at,
@@ -102,7 +105,10 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
     if &saved_mix != mix
         || restored.len() != specs.len()
         || restored.iter().zip(specs).any(|(a, b)| {
-            a.input != b.input || a.velocity != b.velocity || a.plugin.snapshot != b.plugin.snapshot
+            a.input != b.input
+                || a.keys != b.keys
+                || a.velocity != b.velocity
+                || a.plugin.snapshot != b.plugin.snapshot
         })
     {
         return Err("Rack verification failed.".into());
@@ -118,7 +124,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
     let tx = db.transaction()?;
     let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?;
     if tx.query_row("PRAGMA application_id", [], |r| r.get::<_, i32>(0))? != APP
-        || !matches!(version, 1 | VERSION)
+        || !(1..=VERSION).contains(&version)
     {
         return Err("Unsupported Rindra rack or schema version.".into());
     }
@@ -143,14 +149,20 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
                 .ok_or("Missing schema 1 gain.")?;
             Mix::stereo(gains)
         }
-        (VERSION, Some(mix)) if rack.layers.iter().all(|layer| layer.gain_db.is_none()) => mix,
+        (2..=VERSION, Some(mix)) if rack.layers.iter().all(|layer| layer.gain_db.is_none()) => mix,
         _ => return Err("Rack mixer does not match the schema version.".into()),
     };
     mix.resolve(rack.layers.len(), &[])?;
     let mut specs = vec![];
     let mut states = std::collections::HashMap::<_, Arc<[u8]>>::new();
     for layer in rack.layers {
-        if !valid_id(&layer.class.id) || layer.input >= 16 || !Spec::valid_range(layer.velocity) {
+        let keys = match (version, layer.keys) {
+            (1 | 2, None) => Spec::ALL_KEYS,
+            (VERSION, Some(keys)) if Spec::valid_range(keys, 0) => keys,
+            _ => return Err("Invalid key range for this rack schema.".into()),
+        };
+        if !valid_id(&layer.class.id) || layer.input >= 16 || !Spec::valid_range(layer.velocity, 1)
+        {
             return Err("Invalid plugin identity, input or velocity range.".into());
         }
         let bytes = match states.entry(layer.state) {
@@ -171,6 +183,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
         };
         specs.push(Spec {
             input: layer.input,
+            keys,
             velocity: layer.velocity,
             plugin: Plugin {
                 snapshot: Some(Snapshot {
@@ -229,6 +242,7 @@ mod tests {
     fn fixture() -> Spec {
         Spec {
             input: 0,
+            keys: [0, 59],
             velocity: [32, 99],
             plugin: Plugin {
                 path: "private/path.vst3".into(),
@@ -256,6 +270,7 @@ mod tests {
         let first = fixture();
         let second = Spec {
             input: 1,
+            keys: [60, 127],
             velocity: [1, 127],
             ..first.clone()
         };
@@ -288,6 +303,8 @@ mod tests {
         assert_eq!(restored[0].plugin.snapshot, first.plugin.snapshot);
         assert_eq!(restored[1].plugin.snapshot, first.plugin.snapshot);
         assert_eq!(restored[1].input, 1);
+        assert_eq!(restored[0].keys, [0, 59]);
+        assert_eq!(restored[1].keys, [60, 127]);
         assert_eq!(mix, Mix::stereo([-9.5, -21.0]));
         assert_eq!(restored[0].mapping().map(31), None);
         assert_eq!(restored[1].mapping().map(31), Some(31));
@@ -318,7 +335,8 @@ mod tests {
             "UPDATE patches SET data=x'ff'",
             "DELETE FROM patches",
             "PRAGMA user_version=1",
-            "PRAGMA user_version=3",
+            "PRAGMA user_version=2",
+            "PRAGMA user_version=4",
             "PRAGMA application_id=0",
         ] {
             save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
@@ -335,6 +353,14 @@ mod tests {
             },
             Spec {
                 velocity: [50, 1],
+                ..fixture()
+            },
+            Spec {
+                keys: [60, 59],
+                ..fixture()
+            },
+            Spec {
+                keys: [0, 128],
                 ..fixture()
             },
         ] {
@@ -367,6 +393,9 @@ mod tests {
         save(&old, &[fixture(), fixture()], &Mix::stereo([0.0; 2])).unwrap();
         rewrite(&old, 1, |manifest| {
             manifest.as_object_mut().unwrap().remove("mix");
+            for layer in manifest["layers"].as_array_mut().unwrap() {
+                layer.as_object_mut().unwrap().remove("keys");
+            }
             manifest["layers"][0]["gain_db"] = (-13.25).into();
             manifest["layers"][1]["gain_db"] = (-60.0).into();
         });
@@ -381,6 +410,7 @@ mod tests {
         let options = Options::parse(&args).unwrap();
         assert_eq!(options.routing.outputs[0].name, "monitor");
         assert_eq!(options.mix, Mix::stereo([-13.25, -60.0]));
+        assert!(options.layers.iter().all(|layer| layer.keys == [0, 127]));
         save(&new, &options.layers, &options.mix).unwrap();
         let reopened = [
             "new-input".into(),
@@ -399,7 +429,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
                 .unwrap(),
-            2
+            VERSION
         );
         rewrite(&old, 1, |manifest| {
             manifest["layers"][0]["gain_db"] = 1.into()
@@ -408,11 +438,36 @@ mod tests {
     }
 
     #[test]
+    fn schema_two_defaults_to_all_keys_but_new_racks_require_explicit_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy-mix.rindra");
+        let mut mix = Mix::stereo([-17.5]);
+        mix.configure(super::super::mix::Setup::Master("monitor", "mute"))
+            .unwrap();
+        save(&path, &[fixture()], &mix).unwrap();
+        rewrite(&path, VERSION, |manifest| {
+            manifest["layers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("keys");
+        });
+        assert!(load(&path).is_err());
+        rewrite(&path, 2, |_| {});
+        let (layers, restored) = load(&path).unwrap();
+        assert_eq!(restored, mix);
+        assert_eq!(layers[0].keys, [0, 127]);
+        assert_eq!(layers[0].velocity, fixture().velocity);
+        let copy = dir.path().join("copy.rindra");
+        save(&copy, &layers, &restored).unwrap();
+        assert_eq!(load(&copy).unwrap().0[0].keys, [0, 127]);
+    }
+
+    #[test]
     fn valid_checksums_do_not_bypass_route_validation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("unsafe.rindra");
         save(&path, &[fixture()], &Mix::stereo([-20.0])).unwrap();
-        rewrite(&path, 2, |manifest| {
+        rewrite(&path, VERSION, |manifest| {
             manifest["mix"]["sends"][0]["from"] = "return".into();
             manifest["mix"]["sends"][0]["level"]["muted"] = true.into();
         });
@@ -423,7 +478,7 @@ mod tests {
                 .to_string()
                 .contains("console return")
         );
-        rewrite(&path, 2, |manifest| {
+        rewrite(&path, VERSION, |manifest| {
             manifest.as_object_mut().unwrap().remove("mix");
         });
         assert!(load(&path).is_err());

@@ -117,7 +117,6 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             };
             let remote = match start() {
                 Ok((process, remote)) => {
-                    println!("  Input {}", spec.input + 1);
                     processes.push(Some(process));
                     Some(Box::new(remote))
                 }
@@ -127,11 +126,15 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                     None
                 }
             };
-            layers.push(Instrument::new(
-                spec.input,
-                Sound::Plugin(remote),
-                spec.mapping(),
-            ));
+            println!(
+                "  Input {} · keys {}–{} · velocity {}–{}",
+                spec.input + 1,
+                spec.keys[0],
+                spec.keys[1],
+                spec.velocity[0],
+                spec.velocity[1]
+            );
+            layers.push(Instrument::plugin(spec, remote));
         }
         if catalog.is_none() && processes.iter().all(Option::is_none) {
             return Err("No VST3 instrument could start. Main stays silent.".into());
@@ -230,16 +233,25 @@ enum Sound {
 struct Instrument {
     input: usize,
     sound: Sound,
+    keys: [u8; 2],
     velocity: Velocity,
     samples: Vec<[f32; 2]>,
     ticket: Option<Ticket>,
 }
 
 impl Instrument {
+    fn plugin(spec: &options::Spec, remote: Option<Box<Remote>>) -> Self {
+        Self {
+            keys: spec.keys,
+            ..Self::new(spec.input, Sound::Plugin(remote), spec.mapping())
+        }
+    }
+
     fn new(input: usize, sound: Sound, velocity: Velocity) -> Self {
         Self {
             input,
             sound,
+            keys: options::Spec::ALL_KEYS,
             velocity,
             samples: vec![[0.0; 2]; MAX_FRAMES],
             ticket: None,
@@ -307,6 +319,7 @@ impl Player {
                     },
                     index,
                 );
+                layer.keys = instrument.keys[0]..=instrument.keys[1];
                 layer.velocity = instrument.velocity.clone();
                 layers.push(layer);
             }

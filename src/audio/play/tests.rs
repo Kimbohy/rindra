@@ -230,6 +230,80 @@ fn private_keyboard_performance() {
 }
 
 #[test]
+fn physical_splits_and_velocity_select_workers_before_transpose() {
+    let args: Vec<_> = "kb --vst3 bass.vst3 --keys 0 60 \
+        --vst3 piano.vst3 --velocity 80 127 --keys 60 127"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let options = options::Options::parse(&args).unwrap();
+    let (mut input, reader) = midi::pipe();
+    let (instruments, mut workers): (Vec<_>, Vec<_>) = options
+        .layers
+        .iter()
+        .map(|spec| {
+            let (remote, worker) = crate::plugins::live::simulated(8);
+            (Instrument::plugin(spec, Some(Box::new(remote))), worker)
+        })
+        .unzip();
+    let mut player = Player::prepare(
+        48000,
+        vec![reader],
+        Arc::default(),
+        instruments,
+        8,
+        options.routing.bind(2).unwrap(),
+    )
+    .unwrap();
+    let now = Instant::now();
+    let mut block = |shift, midi: &[[u8; 3]], expected: [&[Message]; 2]| {
+        player.controls.transpose.store(shift, Ordering::Release);
+        for bytes in midi {
+            input.capture(now, bytes);
+        }
+        player.block(now, 8).unwrap();
+        for (worker, messages) in workers.iter_mut().zip(expected) {
+            let mut received = vec![];
+            worker
+                .step(|_, events, _| {
+                    for event in events {
+                        assert_eq!(event.channel, 16);
+                        received.push(event.message);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(received, messages);
+        }
+    };
+    let on = |key, velocity| Message::NoteOn { key, velocity };
+    let off = |key| Message::NoteOff { key, velocity: 0 };
+    block(
+        0,
+        &[[0x9f, 0, 1], [0x9f, 60, 79], [0x9f, 127, 127]],
+        [&[on(0, 1), on(60, 79)], &[on(127, 127)]],
+    );
+    // Releases still use the original pitches and the original destinations.
+    block(
+        12,
+        &[[0x8f, 0, 0], [0x9f, 60, 0], [0x8f, 127, 0]],
+        [&[off(0), off(60)], &[off(127)]],
+    );
+    // Both layers include physical C4 at velocity 80. B3 stays on bass.
+    block(
+        12,
+        &[[0x9f, 59, 80], [0x9f, 60, 80], [0x9f, 61, 80]],
+        [&[on(71, 80), on(72, 80)], &[on(72, 80), on(73, 80)]],
+    );
+    block(
+        -12,
+        &[[0x8f, 59, 0], [0x8f, 60, 0], [0x8f, 61, 0]],
+        [&[off(71), off(72)], &[off(72), off(73)]],
+    );
+    assert_eq!(player.engine.held_presses(), 0);
+}
+
+#[test]
 fn stalled_layer_cannot_stop_or_retime_a_healthy_layer_on_the_same_input() {
     let (mut source, reader) = midi::pipe();
     let (live, mut worker) = crate::plugins::live::simulated(8);

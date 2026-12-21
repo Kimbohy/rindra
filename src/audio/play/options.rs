@@ -19,13 +19,17 @@ pub(super) struct Options<'a> {
 pub(super) struct Spec {
     pub plugin: Plugin,
     pub input: usize,
+    pub keys: [u8; 2],
     pub velocity: [u8; 2],
 }
 
 impl Spec {
-    pub fn valid_range([min, max]: [u8; 2]) -> bool {
-        min > 0 && min <= max && max <= 127
+    pub const ALL_KEYS: [u8; 2] = [0, 127];
+
+    pub fn valid_range([min, max]: [u8; 2], floor: u8) -> bool {
+        min >= floor && min <= max && max <= 127
     }
+
     pub fn mapping(&self) -> Velocity {
         Velocity::new(self.velocity[0], self.velocity[1], None, Curve::Linear).unwrap()
     }
@@ -120,6 +124,7 @@ impl<'a> Options<'a> {
                             ..Default::default()
                         },
                         input: 0,
+                        keys: Spec::ALL_KEYS,
                         velocity: [1, 127],
                     });
                 }
@@ -149,17 +154,26 @@ impl<'a> Options<'a> {
                                 .filter(|n| (-60.0..=0.0).contains(n))
                                 .ok_or("Gain must be −60 to 0 dB.")?
                         }
-                        "--velocity" => {
+                        "--keys" | "--velocity" => {
                             let Some((max, tail)) = rest.split_first() else {
-                                return Err("Expected --velocity MIN MAX.".into());
+                                return Err(format!("Expected {flag} MIN MAX."));
                             };
                             rest = tail;
-                            spec.velocity = [value.parse().unwrap_or(0), max.parse().unwrap_or(0)];
-                            if !Spec::valid_range(spec.velocity) {
-                                return Err(
-                                    "Expected an inclusive velocity range from 1 to 127.".into()
-                                );
+                            let (range, floor) = if flag == "--keys" {
+                                (&mut spec.keys, 0)
+                            } else {
+                                (&mut spec.velocity, 1)
+                            };
+                            let invalid = || {
+                                format!("Expected {flag} MIN MAX with {floor} ≤ MIN ≤ MAX ≤ 127.")
+                            };
+                            let (Ok(low), Ok(high)) = (value.parse(), max.parse()) else {
+                                return Err(invalid());
+                            };
+                            if !Spec::valid_range([low, high], floor) {
+                                return Err(invalid());
                             }
+                            *range = [low, high];
                         }
                         _ => {
                             return Err(format!(
@@ -240,7 +254,8 @@ mod tests {
 
     #[test]
     fn layer_options_apply_only_to_the_selected_instrument() {
-        let args = "a b --vst3 Piano.vst3 --preset Grand.vstpreset --gain -9 --velocity 50 127 --vst3 Bass.vst3 --input 2"
+        let args = "a b --vst3 Piano.vst3 --preset Grand.vstpreset --gain -9 --keys 60 127 \
+            --velocity 50 127 --vst3 Bass.vst3 --input 2"
             .split_whitespace()
             .map(str::to_owned)
             .collect::<Vec<_>>();
@@ -255,6 +270,8 @@ mod tests {
         );
         assert!(bass.plugin.preset.is_none());
         assert_eq!((piano.input, bass.input), (0, 1));
+        assert_eq!(piano.keys, [60, 127]);
+        assert_eq!(bass.keys, [0, 127]);
         assert_eq!(options.mix, Mix::stereo([-9.0, -18.0]));
         assert_eq!(piano.mapping().map(49), None);
         assert_eq!(piano.mapping().map(50), Some(50));
@@ -311,6 +328,14 @@ mod tests {
             "a --vst3 B.vst3 --gain NaN",
             "a --vst3 B.vst3 --gain 6",
             "a --vst3 B.vst3 --velocity 80 32",
+            "a --vst3 B.vst3 --velocity 0 127",
+            "a --keys 0 60",
+            "a --vst3 B.vst3 --keys 60",
+            "a --vst3 B.vst3 --keys 61 60",
+            "a --vst3 B.vst3 --keys 0 128",
+            "a --vst3 B.vst3 --keys -1 127",
+            "a --vst3 B.vst3 --keys C4 127",
+            "a --vst3 B.vst3 --keys 0 bad",
         ] {
             let input = args
                 .split_whitespace()
