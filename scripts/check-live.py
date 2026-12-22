@@ -24,10 +24,17 @@ def section(begin_ms, end_ms):
 # One instrument, all three, one frozen, then one killed. A missing worker
 # interval at 128 frames is long enough to detect even inside a loud note.
 attack = int(Path(sys.argv[2]).read_text())
-longest = max((len(list(run)) for quiet, run in groupby(
-    section(50, attack + 300), lambda x: abs(x) < 1e-7) if quiet), default=0)
+hold = section(50, attack + 300)
+longest = 0
+frame = start + 50 * 48
+for quiet, run in groupby(hold, lambda x: abs(x) < 1e-7):
+    count = sum(1 for _ in run)
+    if quiet and count > longest:
+        longest = count
+        gap_start = frame
+    frame += count
 if longest >= 128:
-    sys.exit(f"Gap in the surviving note: {longest} silent frames")
+    sys.exit(f"Gap in the surviving note at frame {gap_start}: {longest} silent frames")
 peaks = [max(map(abs, section(t, t + 180))) for t in [60, 360, 660, 960]]
 if min(peaks) < 0.001 or not peaks[1] > peaks[2] > peaks[3] or peaks[1] < 1.25 * peaks[0]:
     sys.exit(f"Unexpected levels as workers stopped: {peaks}")

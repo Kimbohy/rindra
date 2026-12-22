@@ -23,10 +23,11 @@ cleanup() {
     local status=$?
     for pid in "${children[@]}"; do kill "$pid" 2>/dev/null || true; done
     wait || true
-    if [[ $mode == --return && $status -ne 0 ]]; then
-        evidence=$(mktemp -d target/rindra-return.XXXXXX)
-        find "$tmp" -maxdepth 1 -type f \( -name '*.log' -o -name '*.f32' \) -exec cp -t "$evidence" {} +
-        echo "Saved console test recordings and logs in $evidence" >&2
+    if [[ ( $mode == --return || $mode == --vst3 ) && $status -ne 0 ]]; then
+        evidence=$(mktemp -d "target/rindra-${mode#--}.XXXXXX")
+        find "$tmp" -maxdepth 1 -type f \( -name '*.log' -o -name '*.f32' -o -name attack-ms \) \
+            -exec cp -t "$evidence" {} +
+        echo "Saved $mode recordings and logs in $evidence" >&2
     fi
     rm -rf -- "$tmp"
 }
@@ -61,10 +62,12 @@ frames=128
 if [[ $mode == --return ]]; then
     command -v pw-play >/dev/null || { echo "Missing pw-play" >&2; exit 1; }
     frames=${RINDRA_TEST_RETURN_FRAMES:-256}
-    if command -v pw-top >/dev/null; then
-        stdbuf -oL pw-top --batch-mode >"$tmp/graph.log" 2>&1 &
-        children+=("$!")
-    fi
+elif [[ $mode == --vst3 ]]; then
+    frames=${RINDRA_TEST_VST3_FRAMES:-128}
+fi
+if [[ $mode == --return || $mode == --vst3 ]] && command -v pw-top >/dev/null; then
+    stdbuf -oL pw-top --batch-mode >"$tmp/graph.log" 2>&1 &
+    children+=("$!")
 fi
 if [[ $mode == --pairs || $mode == --return ]]; then
     channels=4
@@ -136,10 +139,11 @@ if [[ $mode == --vst3 ]]; then
     test -e "$RINDRA_TEST_SYNTH" || { echo "Set RINDRA_TEST_SYNTH to an absolute synth bundle path." >&2; exit 1; }
     export RINDRA_TEST_MARKER="$tmp/attack-ms"
     record live
-    RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
-        --features audio,midi private_vst3_performance -- --ignored --nocapture
+    RINDRA_TEST_PLAYER="$binary" RINDRA_TEST_VST3_FRAMES="$frames" \
+        timeout 60s cargo test --locked --release -p rindra --features audio,midi \
+        private_vst3_performance -- --ignored --nocapture 2>&1 | tee "$tmp/player.log"
     finish_recording "$recorder"
-    python3 scripts/check-live.py "$tmp/live.f32" "$RINDRA_TEST_MARKER"
+    python3 scripts/check-live.py "$tmp/live.f32" "$RINDRA_TEST_MARKER" 2>&1 | tee "$tmp/recording.log"
 fi
 
 if [[ $mode == --return ]]; then
@@ -189,7 +193,7 @@ if [[ $mode == --pairs ]]; then
         exit 1
     fi
 else
-    timeout 10s "$binary" check "$id" --frames 128 >"$tmp/disconnect.log" 2>&1 &
+    timeout 10s "$binary" check "$id" --frames "$frames" >"$tmp/disconnect.log" 2>&1 &
     probe=$!
     children+=("$probe")
     wait_for_port "rindra:output_FL"

@@ -9,6 +9,7 @@ use std::time::Duration;
 fn private_vst3_performance() {
     let binary = std::env::var("RINDRA_TEST_PLAYER").unwrap();
     let vst = std::env::var("RINDRA_TEST_SYNTH").unwrap();
+    let frames = std::env::var("RINDRA_TEST_VST3_FRAMES").unwrap();
     let (a, mut first) = keyboard("sustain");
     let (b, mut second) = keyboard("fault");
     let dir = tempfile::tempdir().unwrap();
@@ -20,7 +21,7 @@ fn private_vst3_performance() {
             &a,
             &b,
             "--frames",
-            "128",
+            &frames,
             "--vst3",
             &vst,
             "--gain",
@@ -115,7 +116,15 @@ fn private_vst3_performance() {
     assert_eq!(mix, expected);
 
     let mut child = Command::new(binary)
-        .args(["play", "pipewire:rindra-test-sink", &a, &b, "--rack"])
+        .args([
+            "play",
+            "pipewire:rindra-test-sink",
+            &a,
+            &b,
+            "--frames",
+            &frames,
+            "--rack",
+        ])
         .arg(&path)
         .args(["--plugins", &vst])
         .stdin(Stdio::piped())
