@@ -25,6 +25,9 @@ fn private_vst3_performance() {
             &vst,
             "--gain",
             "-18",
+            "--keys",
+            "60",
+            "64",
             "--velocity",
             "80",
             "127",
@@ -32,12 +35,18 @@ fn private_vst3_performance() {
             &vst,
             "--input",
             "2",
+            "--keys",
+            "72",
+            "127",
             "--gain",
             "-24",
             "--vst3",
             &vst,
             "--input",
             "2",
+            "--keys",
+            "0",
+            "72",
             "--gain",
             "-24",
             "--bus",
@@ -86,6 +95,9 @@ fn private_vst3_performance() {
     assert!(original.wait().unwrap().success());
     let (layers, mix) = super::rack::load(&path).unwrap();
     assert_eq!(layers.len(), 3);
+    assert_eq!(layers[0].keys, [60, 64]);
+    assert_eq!(layers[1].keys, [72, 127]);
+    assert_eq!(layers[2].keys, [0, 72]);
     assert_eq!(layers[0].velocity, [80, 127]);
     assert_eq!(layers[1].input, 1);
     use super::mix::Setup;
@@ -150,6 +162,9 @@ fn private_vst3_performance() {
     };
     let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
     pause(250);
+    first.send(&[0x90, 59, 110]).unwrap(); // below the saved key range
+    pause(200);
+    first.send(&[0x80, 59, 0]).unwrap();
     first.send(&[0x90, 60, 50]).unwrap(); // filtered by velocity
     pause(200);
     first.send(&[0x80, 60, 0]).unwrap();
@@ -157,7 +172,7 @@ fn private_vst3_performance() {
     let start = std::time::Instant::now();
     first.send(&[0x90, 60, 110]).unwrap();
     pause(300);
-    second.send(&[0x90, 72, 110]).unwrap();
+    second.send(&[0x90, 72, 110]).unwrap(); // shared boundary of layers 2 and 3
     pause(300);
     signal(workers[1], "-STOP");
     pause(300);
@@ -171,6 +186,10 @@ fn private_vst3_performance() {
     }));
     pause(250);
     second.send(&[0x80, 72, 0]).unwrap();
+    // Only layer 3 used to play 71. Retrying layer 2 must not widen its range.
+    second.send(&[0x90, 71, 110]).unwrap();
+    pause(250);
+    second.send(&[0x80, 71, 0]).unwrap();
     let attack = start.elapsed().as_millis();
     second.send(&[0x90, 72, 110]).unwrap();
     pause(350);
