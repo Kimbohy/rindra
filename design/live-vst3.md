@@ -21,11 +21,12 @@ cargo build --locked --release --workspace --all-features
 export RINDRA_TEST_SYNTH=/usr/lib/vst3/Nekobi.vst3
 cargo test --locked --release -p rindra-worker -- --ignored --nocapture
 ./scripts/check-pipewire.sh --vst3
+RINDRA_TEST_VST3_FRAMES=256 ./scripts/check-pipewire.sh --vst3
 ```
 
 The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with Kars 1.1.0. It varies block lengths, sends notes, CC64 and releases, resets the generation, verifies silence and plays a fresh note. Both DPF plugins logged an assertion for controller number 130 during mapping discovery. The adapter queries this number for program changes. Neither worker exited during these tests. The checks do not establish that the instruments respond musically to sustain.
 
-The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It sends a soft attack outside the first layer's velocity range, then holds C4 above that threshold. The other keyboard layers two C5 voices. The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh E4.
+The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard layers two C5 voices at the shared split point. The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh E4.
 
 ## Original recorded results
 
@@ -58,3 +59,24 @@ On 22 December the extended test at `058d455` routed instrument 2 to Main only t
 A separate local check opened a copy of a schema 1 Nekobi and Kars rack, changed instrument 2's Monitor send to −34 dB and saved a new schema 2 file. Both patches reopened on Main. The patch hashes, instrument identities, input positions, velocity limits and Main levels matched the original. The original file stayed byte-for-byte identical.
 
 Windows x64 passed a Rust target check with the SQLite native build bypassed on Linux. Windows native compilation, linking and playback still need a Windows machine.
+
+## Saved keyboard splits
+
+On 28 December 2026, the [three-worker performance](../src/audio/play/performance.rs) at `9a6420b` saved a schema 3 rack and opened it in a new player. The first keyboard used keys 60–64 at velocities 80–127. B3 (59) at velocity 110 and C4 (60) at velocity 50 should be silent. C4 at velocity 110 should sound until Panic, and E4 (64) should play afterward.
+
+On the second keyboard, layer 2 used keys 72–127 and layer 3 used 0–72. C5 (72) played both layers. After the stall, exit and retry, layer 2 had to ignore the held C5 and a new B4 (71). The recording check required a level increase on the next C5.
+
+The [simulated worker test](../src/audio/play/tests.rs) checks the actual MIDI messages at the boundaries, including keys 0 and 127. Physical C4 at velocity 79 reaches one layer. Velocity 80 reaches both. Changing global transpose while notes are down leaves their release pitches and destinations intact.
+
+### Timing and diagnostics
+
+The final six runs at `e3dfddd` all passed on Debian at 48 kHz. The check fails for 128 or more consecutive near-silent frames during the hold at either buffer size. The player reported zero over-budget renders, zero output xruns and zero late responses from the surviving and replacement workers in these runs.
+
+| Frames | Playback callbacks | Worst host render (ms) | Longest near-silent run (frames) |
+|---|---|---|---|
+| 128 | 1,406 / 1,405 / 1,406 | 0.080 / 0.087 / 0.082 | 1 / 0 / 0 |
+| 256 | 704 / 706 / 704 | 0.090 / 0.104 / 0.118 | 2 / 1 / 1 |
+
+Two earlier 128-frame checks failed. The first recording was discarded before the error could be diagnosed. The second had two 128-frame gaps starting at frames 118,912 and 138,240. The measured levels before and after retry matched the split. PipeWire reported errors on the virtual sink, recorder and player, even though the surviving worker had no late replies and the player reported zero output xruns. The cause remains open. See also the [console timing observations](pipewire-baseline.md#monitor-only-console-return).
+
+On failure, `--vst3` keeps available audio and logs under `target/rindra-vst3.*`. In that directory, compare `recording.log` with `player.log`, the daemon logs and `graph.log` when `pw-top` is installed. To recheck a saved performance from the repository root, pass its `live.f32` and `attack-ms` paths to `python3 scripts/check-live.py`. The marker measures time from the held C4 to the fresh C5 after retry. A separate test that inserted a 128-frame gap into a temporary recording failed at the injected frame and preserved the diagnostic files.

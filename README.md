@@ -63,11 +63,27 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
 | `--preset FILE.vstpreset` | Import a matching VST3 preset before playback. | Plugin default |
 | `--gain DB` | Initial Main and Monitor sends, from −60 to 0 dB | −18 dB |
+| `--keys MIN MAX` | Inclusive physical MIDI note numbers, before transpose | 0 to 127 |
 | `--velocity MIN MAX` | Inclusive attack range from 1 to 127 | 1 to 127 |
 
 VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. The mixer uses the first pair of the plugin's first active output bus or duplicates a mono output. Unavailable layers stay silent and keep their instrument numbers. A new rack needs at least one working instrument to start. An existing rack can open with every instrument offline. The player stays available for retries if the last running worker fails.
 
 See the [three-instrument test](design/live-vst3.md) for a reproducible Linux setup using virtual MIDI and audio, including simulated worker failures.
+
+### Split a keyboard
+
+Put `--keys` after the instrument it controls. This example plays bass up to B3 (59) and piano from middle C (60). The strings join the piano at velocity 80.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' \
+  --vst3 '/path/to/Bass.vst3' --keys 0 59 \
+  --vst3 '/path/to/Piano.vst3' --keys 60 127 \
+  --vst3 '/path/to/Strings.vst3' --keys 60 127 --velocity 80 127
+```
+
+Both endpoints count. Use `--keys 60 60` for a single key. Overlapping ranges play every layer whose velocity range also matches. A gap leaves those keys silent. Check the input, keys and velocity printed for each layer at startup.
+
+Hold B3, type `transpose 12` and release B3. The original bass note stops. The next B3 plays bass an octave higher. The split stays on the same physical keys. Set ranges when defining layers with `--vst3`. After you [save the rack](#save-and-reopen-a-rack), `--rack` loads those ranges as saved.
 
 ### Mix instruments and monitors
 
@@ -142,7 +158,7 @@ To reopen it, provide the local output and the same number of MIDI inputs in the
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position and velocity range, plus all buses, sends, levels and mutes accepted before the save command. Rindra opens schema 1 racks by copying each instrument's old gain to independent Main and Monitor sends. Saving writes a new schema 2 file and leaves the original intact.
+The rack stores each prepared patch, input position, key and velocity ranges, plus all buses, sends, levels and mutes accepted before the save command. Racks from schemas 1 and 2 open with all keys enabled on each layer. Schema 1 gains become independent Main and Monitor sends. Saving writes a new schema 3 file and leaves the original intact.
 
 Live transpose resets on open. Device IDs, buffer size, plugin locations, output assignments and the console input selection stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
 

@@ -1,33 +1,34 @@
 # Rindra development handoff
 
-Updated 28 December 2026. **Live monitor-only console capture** is implemented. The suggested next step is **keyboard splits in the live rack**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
+Updated 28 December 2026. **Keyboard splits in the live VST3 rack** are implemented. The suggested next step is **per-layer transpose**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
 
 ## When the user says “continue”
 
-1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `a880a38`.
+1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `e3dfddd`.
 2. Read the [agreed direction and design index](design/conception.md#agreed-direction) and the detailed sections for the feature in progress. Keep confirmed decisions distinct from proposals, examples and test results. A later correction takes precedence over an earlier option.
 3. Start at the first unfinished item below. The user prefers autonomous progress on routine decisions and focused local commits after checks and staged review. Respect newer requests.
 4. Record new product decisions and corrections in the relevant design notes. Keep this file current with completed work, checks and the next action. Keep machine-specific files, personal racks and plugin binaries out of Git.
 
-## Mixer progress and next step
+## Player progress and next step
 
-Read [audio routing](design/audio-routing.md), [audio engine](design/audio-engine.md) and [mixer effects](design/mixer-effects.md). The [routing study](design/audio-routing.html) illustrates intended behavior. The sequence below is a suggested implementation order.
+See [MIDI routing](design/midi-routing.md) for layer behavior and [audio routing](design/audio-routing.md) for the mixer. The next implementation step is a proposal.
 
 - [x] **Offline mixer** (`62cfcff`). [Worker validation](crates/rindra-core/src/worker.rs) accepts each ticket once. [The mixer](crates/rindra-core/src/mixer.rs) splits the original stereo signal into independent sends, with one-block gain and mute ramps. [Strip tests](crates/rindra-core/tests/mixer.rs) and [player tests](src/audio/play/tests.rs) cover the split and stereo Main compatibility.
 - [x] **Custom routing** (`254e027`). [MixPlan](crates/rindra-core/src/mixer/plan.rs) prepares group buffers, validates routes and orders groups before playback. The private console return can feed only terminal monitors. [Bus tests](crates/rindra-core/tests/buses.rs) include cycles, unassigned mixes, role changes, Panic and stale intervals.
 - [x] **Live mixer and saved routing** (`9715b6b`, `79855f1`, `058d455`). [Mixer setup](src/audio/play/mix.rs) resolves named buses and sends before playback. [Controls](src/audio/play/mix/controls.rs) queue fader changes for block boundaries. Schema 2 saves logical routing. A local `--mix` choice selects one output or monitor per launch, defaulting to Main. [Recorded tests](design/live-vst3.md#rack-and-recovery-tests) include a saved group and worker retry.
 - [x] **Independent pairs on one device** (`4734258`, `bbdecb6`, `697262b`, `b433e54`). [Local pair assignments](README.md#assign-stereo-output-pairs) select distinct output or monitor buses. The [player](src/audio/play/mod.rs) renders all selected mixes in one pass. [Private PipeWire tests](design/pipewire-baseline.md#independent-stereo-pairs) cover channel separation, mutes, device loss and explicit reassignment on restart. Real hardware and simultaneous devices with separate clocks remain untested.
 - [x] **Live monitor-only console return** (`23fd7bf`, `9aecfa5`, `a880a38`). [Local input selection](README.md#monitor-the-console-return) defaults to off. [Capture](src/audio/play/capture.rs) uses the output rate and [bounded buffering](design/audio-routing.md#live-console-return). Only a monitor may receive the return. Input loss silences it until `retry return`. [Recorded checks](design/pipewire-baseline.md#monitor-only-console-return) cover stereo selection, mute, Panic, input loss, no automatic switch and explicit recovery.
-- [ ] **Start here.** Add per-layer key ranges to the live VST3 rack. See [the first layered rack](design/first-playable.md#the-first-layered-rack) and [MIDI routing](design/midi-routing.md#routing-rules-to-validate). The [core](crates/rindra-core/src/engine.rs) already filters keys before transposing. Carry inclusive physical MIDI key limits through [startup options](src/audio/play/options.rs), layer preparation, retry and [rack storage](src/audio/play/rack.rs). Older racks should still play the full range. Test split boundaries, overlaps with velocity limits, held releases across transpose and save/reopen. Per-layer transpose and scenes can follow.
+- [x] **Keyboard splits** (`c35c08d`, `9a6420b`, `e3dfddd`). [Per-layer key ranges](README.md#split-a-keyboard) apply to physical keys before transpose, together with velocity limits. Schema 3 saves them. Older racks keep the full keyboard. [Simulated workers](src/audio/play/tests.rs) verify overlaps and held releases. [Recorded tests](design/live-vst3.md#saved-keyboard-splits) cover actual VST3 recovery.
+- [ ] **Start here.** Expose [per-layer transpose](design/midi-routing.md#agreed-behavior) in the live VST3 rack. The [core](crates/rindra-core/src/engine.rs) supports Global, Off and Custom. Keep Global as the default, including on older racks. Carry each layer's choice from [startup](src/audio/play/options.rs) through preparation, retry and [rack storage](src/audio/play/rack.rs). Keep temporary global transpose out of saved files. Test independent pitches on overlapping layers, physical split points, pitches outside 0–127 and releases across a live transpose change.
 
 ## What exists
 
 | Area | Implementation and evidence |
 |---|---|
 | Musical core | [Rust engine](crates/rindra-core/src/engine.rs) and [tests](crates/rindra-core/tests) cover timed MIDI, scenes, held notes, sustain, velocity, transpose, controller pickup and worker generations. The live CLI uses one scene. |
-| Devices and live player | [CLI guide](README.md#mix-instruments-and-monitors) and [PipeWire tests](design/pipewire-baseline.md). Multiple MIDI inputs, sine preview, native VST3 layers, velocity ranges, groups, independent mixes, live sends and masters, multiple stereo pairs on one device, optional private console capture, transpose and Panic. |
+| Devices and live player | [CLI guide](README.md#mix-instruments-and-monitors) and [PipeWire tests](design/pipewire-baseline.md). Multiple MIDI inputs, sine preview, native VST3 layers, key and velocity ranges, groups, independent mixes, live sends and masters, multiple stereo pairs on one device, optional private console capture, transpose and Panic. |
 | Plugin isolation | [Scanner and probe](design/vst3-baseline.md), [live results](design/live-vst3.md) and [shared transport](crates/rindra-transport/src/lib.rs). One process per instance. Keep allocation, disk access, plugin calls and blocking waits out of the device callback. |
-| Rack files | [Schema 2 with schema 1 import](design/project-storage.md#implemented-rack-snapshots), [storage](src/audio/play/rack.rs) and [recovery](src/audio/play/recovery.rs). Capture at preparation, import presets, save a new verified SQLite file, reopen by class/vendor/version and retry one offline layer on fresh notes. No live patch editor, overwriting, drafts or revision history yet. |
+| Rack files | [Schema 3 with schema 1 and 2 import](design/project-storage.md#implemented-rack-snapshots), [storage](src/audio/play/rack.rs) and [recovery](src/audio/play/recovery.rs). Capture at preparation, import presets, save a new verified SQLite file, reopen by class/vendor/version and retry one offline layer on fresh notes. No live patch editor, overwriting, drafts or revision history yet. |
 
 ## Decisions to carry forward
 
@@ -63,9 +64,11 @@ cargo test --locked --release -p rindra-worker -- --ignored
 ./scripts/check-pipewire.sh --vst3
 ```
 
-The console changes passed formatting, Clippy, the release build and 91 workspace tests in each of debug and release on Debian. All seven environment-specific tests passed separately. The healthy instrument had no gap during the Nekobi stall, exit and retry test. The known DPF controller and teardown warnings remain.
+The keyboard split changes passed formatting, Clippy, the release build and 93 workspace tests in each of debug and release on Debian. All seven environment-specific tests passed separately. The known DPF controller and teardown warnings remain.
 
-All four 256-frame console recordings and the last five 128-frame trials passed. At 128 frames two earlier recordings had a gap on all channels despite zero reported output xruns. The tone check also failed intermittently before capture, including once with `--play`, which passed on rerun. See [measurements and diagnostics](design/pipewire-baseline.md#monitor-only-console-return). To investigate, run `RINDRA_TEST_RETURN_FRAMES=128 ./scripts/check-pipewire.sh --return` and compare the failed recording with the PipeWire graph and player logs under `target/rindra-return.*`.
+The final three 128-frame and three 256-frame Nekobi split recordings passed. Two earlier 128-frame checks failed. One retained recording has two 128-frame gaps and PipeWire graph errors despite zero reported output xruns. The cause is open. See [VST3 timing and diagnostics](design/live-vst3.md#timing-and-diagnostics) and `target/rindra-vst3.*`. Compare with `RINDRA_TEST_VST3_FRAMES=256 ./scripts/check-pipewire.sh --vst3`. The same 128-frame gap threshold applies.
+
+In the original console series, all four 256-frame recordings and the last five 128-frame trials passed. At 128 frames two earlier recordings had a gap on all channels despite zero reported output xruns. The tone check also failed intermittently before capture, including once with `--play`, which passed on rerun. See [measurements and diagnostics](design/pipewire-baseline.md#monitor-only-console-return). To investigate, run `RINDRA_TEST_RETURN_FRAMES=128 ./scripts/check-pipewire.sh --return` and compare the failed recording with the PipeWire graph and player logs under `target/rindra-return.*`.
 
 One early four-channel trial reported unequal left and right samples within a sine pair. The cause is unknown. All 21 subsequent trials passed, including four final `--pairs` runs. See the [measurements and diagnostics](design/pipewire-baseline.md#independent-stereo-pairs). If it recurs, compare the reported frame range with the disconnect time using the saved recordings and logs under `target/rindra-pairs.*`.
 
