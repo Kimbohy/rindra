@@ -195,6 +195,7 @@ mod tests {
         midi,
         plugins::live::simulated,
     };
+    use rindra_core::Message;
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -203,7 +204,8 @@ mod tests {
         let (mut input, reader) = midi::pipe();
         let (live, mut first) = simulated(8);
         let (failed, _dead) = simulated(8);
-        let args: Vec<_> = "kb --vst3 piano.vst3 --gain 0 --vst3 pad.vst3 --keys 60 60 \
+        let args: Vec<_> = "kb --vst3 piano.vst3 --gain 0 \
+            --vst3 pad.vst3 --keys 60 60 --layer-transpose +12 \
             --bus group keys --send 2 main off --send 2 keys -40 --send keys main 0"
             .split_whitespace()
             .map(String::from)
@@ -282,6 +284,24 @@ mod tests {
                         assert!(t.generation > 0);
                         assert_eq!(t.start, i * 8);
                         assert_eq!(events.len(), usize::from(matches!(i, 14 | 15)));
+                        if i == 14 {
+                            assert_eq!(
+                                events[0].message,
+                                Message::NoteOn {
+                                    key: 72,
+                                    velocity: 110
+                                }
+                            );
+                        }
+                        if i == 15 {
+                            assert_eq!(
+                                events[0].message,
+                                Message::NoteOff {
+                                    key: 72,
+                                    velocity: 0
+                                }
+                            );
+                        }
                         Ok(())
                     })
                     .unwrap();

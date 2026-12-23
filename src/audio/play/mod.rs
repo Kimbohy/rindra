@@ -10,10 +10,9 @@ use super::stream::{self, Render};
 use crate::midi::{self, Inputs, Reader};
 use crate::plugins::live::{Catalog, Process, Remote};
 use cpal::{FromSample, SizedSample};
-use rindra_core::Velocity;
 use rindra_core::{
     AudioBlock, Bus, BusOutput, Command, Connection, Engine, Layer, Limits, Scene, Source, Ticket,
-    Timed,
+    Timed, Transpose, Velocity,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI8, Ordering};
@@ -77,9 +76,9 @@ impl Controls {
                 }
                 cmd => match cmd
                     .strip_prefix("transpose ")
-                    .and_then(|s| s.trim().parse().ok())
+                    .and_then(|s| options::semitones(s.trim()))
                 {
-                    Some(shift @ -48..=48) => self.transpose.store(shift, Ordering::Release),
+                    Some(shift) => self.transpose.store(shift, Ordering::Release),
                     _ => eprintln!(
                         "Use mix, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
                     ),
@@ -127,12 +126,13 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                 }
             };
             println!(
-                "  Input {} · keys {}–{} · velocity {}–{}",
+                "  Input {} · keys {}–{} · velocity {}–{} · transpose {}",
                 spec.input + 1,
                 spec.keys[0],
                 spec.keys[1],
                 spec.velocity[0],
-                spec.velocity[1]
+                spec.velocity[1],
+                spec.transpose_setting()
             );
             layers.push(Instrument::plugin(spec, remote));
         }
@@ -235,6 +235,7 @@ struct Instrument {
     sound: Sound,
     keys: [u8; 2],
     velocity: Velocity,
+    transpose: Transpose,
     samples: Vec<[f32; 2]>,
     ticket: Option<Ticket>,
 }
@@ -243,6 +244,7 @@ impl Instrument {
     fn plugin(spec: &options::Spec, remote: Option<Box<Remote>>) -> Self {
         Self {
             keys: spec.keys,
+            transpose: spec.transpose,
             ..Self::new(spec.input, Sound::Plugin(remote), spec.mapping())
         }
     }
@@ -253,6 +255,7 @@ impl Instrument {
             sound,
             keys: options::Spec::ALL_KEYS,
             velocity,
+            transpose: Transpose::Global,
             samples: vec![[0.0; 2]; MAX_FRAMES],
             ticket: None,
         }
@@ -321,6 +324,7 @@ impl Player {
                 );
                 layer.keys = instrument.keys[0]..=instrument.keys[1];
                 layer.velocity = instrument.velocity.clone();
+                layer.transpose = instrument.transpose;
                 layers.push(layer);
             }
         }

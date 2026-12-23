@@ -230,9 +230,11 @@ fn private_keyboard_performance() {
 }
 
 #[test]
-fn physical_splits_and_velocity_select_workers_before_transpose() {
+fn physical_splits_and_velocity_select_workers_before_per_layer_transpose() {
     let args: Vec<_> = "kb --vst3 bass.vst3 --keys 0 60 \
-        --vst3 piano.vst3 --velocity 80 127 --keys 60 127"
+        --vst3 piano.vst3 --velocity 80 127 --keys 60 127 \
+        --vst3 organ.vst3 --layer-transpose off \
+        --vst3 pad.vst3 --layer-transpose -12"
         .split_whitespace()
         .map(String::from)
         .collect();
@@ -256,13 +258,14 @@ fn physical_splits_and_velocity_select_workers_before_transpose() {
     )
     .unwrap();
     let now = Instant::now();
-    let mut block = |shift, midi: &[[u8; 3]], expected: [&[Message]; 2]| {
+    let mut block = |shift, midi: &[[u8; 3]], expected: [&[Message]; 4]| {
         player.controls.transpose.store(shift, Ordering::Release);
         for bytes in midi {
             input.capture(now, bytes);
         }
         player.block(now, 8).unwrap();
-        for (worker, messages) in workers.iter_mut().zip(expected) {
+        assert_eq!(workers.len(), expected.len());
+        for (index, (worker, messages)) in workers.iter_mut().zip(expected).enumerate() {
             let mut received = vec![];
             worker
                 .step(|_, events, _| {
@@ -273,32 +276,60 @@ fn physical_splits_and_velocity_select_workers_before_transpose() {
                     Ok(())
                 })
                 .unwrap();
-            assert_eq!(received, messages);
+            assert_eq!(received, messages, "layer {}", index + 1);
         }
     };
     let on = |key, velocity| Message::NoteOn { key, velocity };
     let off = |key| Message::NoteOff { key, velocity: 0 };
+    // The fixed octave down would put key 0 below MIDI range. Only that
+    // destination skips the note, including the corresponding release.
     block(
         0,
         &[[0x9f, 0, 1], [0x9f, 60, 79], [0x9f, 127, 127]],
-        [&[on(0, 1), on(60, 79)], &[on(127, 127)]],
+        [
+            &[on(0, 1), on(60, 79)],
+            &[on(127, 127)],
+            &[on(0, 1), on(60, 79), on(127, 127)],
+            &[on(48, 79), on(115, 127)],
+        ],
     );
     // Releases still use the original pitches and the original destinations.
     block(
         12,
         &[[0x8f, 0, 0], [0x9f, 60, 0], [0x8f, 127, 0]],
-        [&[off(0), off(60)], &[off(127)]],
+        [
+            &[off(0), off(60)],
+            &[off(127)],
+            &[off(0), off(60), off(127)],
+            &[off(48), off(115)],
+        ],
     );
-    // Both layers include physical C4 at velocity 80. B3 stays on bass.
+    // Physical C4 reaches both split layers at velocity 80. The global
+    // shift takes 127 out of range for piano but leaves organ and pad alone.
     block(
         12,
-        &[[0x9f, 59, 80], [0x9f, 60, 80], [0x9f, 61, 80]],
-        [&[on(71, 80), on(72, 80)], &[on(72, 80), on(73, 80)]],
+        &[
+            [0x9f, 59, 80],
+            [0x9f, 60, 80],
+            [0x9f, 61, 80],
+            [0x9f, 127, 80],
+        ],
+        [
+            &[on(71, 80), on(72, 80)],
+            &[on(72, 80), on(73, 80)],
+            &[on(59, 80), on(60, 80), on(61, 80), on(127, 80)],
+            &[on(47, 80), on(48, 80), on(49, 80), on(115, 80)],
+        ],
     );
     block(
         -12,
-        &[[0x8f, 59, 0], [0x8f, 60, 0], [0x8f, 61, 0]],
-        [&[off(71), off(72)], &[off(72), off(73)]],
+        &[[0x8f, 59, 0], [0x8f, 60, 0], [0x8f, 61, 0], [0x8f, 127, 0]],
+        [
+            &[off(71), off(72)],
+            &[off(72), off(73)],
+            &[off(59), off(60), off(61), off(127)],
+            &[off(47), off(48), off(49), off(115)],
+        ],
     );
     assert_eq!(player.engine.held_presses(), 0);
 }

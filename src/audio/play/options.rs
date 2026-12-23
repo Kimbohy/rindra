@@ -2,7 +2,7 @@ use super::capture::Request;
 use super::mix::{Mix, Routing, Setup};
 use crate::audio::stream::Pair;
 use crate::plugins::live::Plugin;
-use rindra_core::{Curve, Velocity};
+use rindra_core::{Curve, Transpose, Velocity};
 use std::path::PathBuf;
 
 pub(super) struct Options<'a> {
@@ -21,6 +21,11 @@ pub(super) struct Spec {
     pub input: usize,
     pub keys: [u8; 2],
     pub velocity: [u8; 2],
+    pub transpose: Transpose,
+}
+
+pub(super) fn semitones(text: &str) -> Option<i8> {
+    text.parse().ok().filter(|n| (-48..=48).contains(n))
 }
 
 impl Spec {
@@ -32,6 +37,26 @@ impl Spec {
 
     pub fn mapping(&self) -> Velocity {
         Velocity::new(self.velocity[0], self.velocity[1], None, Curve::Linear).unwrap()
+    }
+
+    // The CLI and rack manifest use the same spelling. A fixed zero is
+    // distinct from both bypass and following a currently unshifted keyboard.
+    pub fn parse_transpose(value: &str) -> Result<Transpose, &'static str> {
+        match value {
+            "global" => Ok(Transpose::Global),
+            "off" => Ok(Transpose::Off),
+            _ => semitones(value)
+                .map(Transpose::Custom)
+                .ok_or("Layer transpose must be global, off or a whole number from −48 to 48."),
+        }
+    }
+
+    pub fn transpose_setting(&self) -> String {
+        match self.transpose {
+            Transpose::Global => "global".into(),
+            Transpose::Off => "off".into(),
+            Transpose::Custom(shift) => format!("{shift:+}"),
+        }
     }
 }
 
@@ -126,6 +151,7 @@ impl<'a> Options<'a> {
                         input: 0,
                         keys: Spec::ALL_KEYS,
                         velocity: [1, 127],
+                        transpose: Transpose::Global,
                     });
                 }
                 _ => {
@@ -154,6 +180,7 @@ impl<'a> Options<'a> {
                                 .filter(|n| (-60.0..=0.0).contains(n))
                                 .ok_or("Gain must be −60 to 0 dB.")?
                         }
+                        "--layer-transpose" => spec.transpose = Spec::parse_transpose(value)?,
                         "--keys" | "--velocity" => {
                             let Some((max, tail)) = rest.split_first() else {
                                 return Err(format!("Expected {flag} MIN MAX."));
@@ -279,6 +306,29 @@ mod tests {
     }
 
     #[test]
+    fn layer_transpose_defaults_to_global_and_accepts_fixed_semitones() {
+        let args: Vec<_> = "kb --vst3 a --layer-transpose off --vst3 b --layer-transpose -48 \
+            --vst3 c --layer-transpose +48 --vst3 d --layer-transpose 0 \
+            --vst3 e --layer-transpose global --vst3 f"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let options = Options::parse(&args).unwrap();
+        let settings: Vec<_> = options.layers.iter().map(|s| s.transpose).collect();
+        assert_eq!(
+            settings,
+            [
+                Transpose::Off,
+                Transpose::Custom(-48),
+                Transpose::Custom(48),
+                Transpose::Custom(0),
+                Transpose::Global,
+                Transpose::Global
+            ]
+        );
+    }
+
+    #[test]
     fn rejects_ambiguous_routes_and_unsafe_levels() {
         for args in [
             "a a",
@@ -336,6 +386,13 @@ mod tests {
             "a --vst3 B.vst3 --keys -1 127",
             "a --vst3 B.vst3 --keys C4 127",
             "a --vst3 B.vst3 --keys 0 bad",
+            "a --layer-transpose off",
+            "a --rack x --layer-transpose 12",
+            "a --vst3 B.vst3 --layer-transpose",
+            "a --vst3 B.vst3 --layer-transpose custom",
+            "a --vst3 B.vst3 --layer-transpose 2.5",
+            "a --vst3 B.vst3 --layer-transpose -49",
+            "a --vst3 B.vst3 --layer-transpose 49",
         ] {
             let input = args
                 .split_whitespace()

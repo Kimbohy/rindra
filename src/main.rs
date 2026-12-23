@@ -31,6 +31,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      With no plugins, play the sine instrument. Repeat --vst3 for layers.");
                 println!("      Per layer · --class ID  --preset FILE.vstpreset  --input N  --gain DB");
                 println!("      Inclusive ranges · --keys MIN MAX (0–127 before transpose)  --velocity MIN MAX (1–127)");
+                println!("      Per layer · --layer-transpose global|off|N (default global, fixed N from −48 to 48)");
+                println!("      Live · transpose N temporarily shifts layers that follow global transpose.");
             }
             #[cfg(feature = "midi")]
             {

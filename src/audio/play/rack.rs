@@ -2,6 +2,7 @@
 //! A saved document cannot direct the host to load a particular executable.
 use super::{mix::Mix, options::Spec};
 use crate::plugins::live::{Plugin, Snapshot};
+use rindra_core::Transpose;
 use rindra_protocol::{Class, MAX_STATE, valid_id};
 use rusqlite::{Connection, OpenFlags, limits::Limit, params};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
-const VERSION: i32 = 3;
+const VERSION: i32 = 4;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -26,6 +27,8 @@ struct Layer {
     // A missing range means all keys only in schemas 1 and 2.
     keys: Option<[u8; 2]>,
     velocity: [u8; 2],
+    // Schema 4 stores the layer's mode, never the live global shift.
+    transpose: Option<String>,
     class: Class,
     captured_at: u64,
     state: [u8; 32],
@@ -80,6 +83,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
             gain_db: None,
             keys: Some(spec.keys),
             velocity: spec.velocity,
+            transpose: Some(spec.transpose_setting()),
             class: snap.class.clone(),
             captured_at: snap.captured_at,
             state,
@@ -108,6 +112,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
             a.input != b.input
                 || a.keys != b.keys
                 || a.velocity != b.velocity
+                || a.transpose != b.transpose
                 || a.plugin.snapshot != b.plugin.snapshot
         })
     {
@@ -158,8 +163,13 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
     for layer in rack.layers {
         let keys = match (version, layer.keys) {
             (1 | 2, None) => Spec::ALL_KEYS,
-            (VERSION, Some(keys)) if Spec::valid_range(keys, 0) => keys,
+            (3..=VERSION, Some(keys)) if Spec::valid_range(keys, 0) => keys,
             _ => return Err("Invalid key range for this rack schema.".into()),
+        };
+        let transpose = match (version, layer.transpose.as_deref()) {
+            (1..=3, None) => Transpose::Global,
+            (4..=VERSION, Some(value)) => Spec::parse_transpose(value)?,
+            _ => return Err("Layer transpose does not match the rack schema.".into()),
         };
         if !valid_id(&layer.class.id) || layer.input >= 16 || !Spec::valid_range(layer.velocity, 1)
         {
@@ -185,6 +195,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             input: layer.input,
             keys,
             velocity: layer.velocity,
+            transpose,
             plugin: Plugin {
                 snapshot: Some(Snapshot {
                     class: layer.class,
@@ -244,6 +255,7 @@ mod tests {
             input: 0,
             keys: [0, 59],
             velocity: [32, 99],
+            transpose: Transpose::Custom(-12),
             plugin: Plugin {
                 path: "private/path.vst3".into(),
                 preset: Some("private/file.vstpreset".into()),
@@ -272,6 +284,7 @@ mod tests {
             input: 1,
             keys: [60, 127],
             velocity: [1, 127],
+            transpose: Transpose::Off,
             ..first.clone()
         };
         save(&path, &[first.clone(), second], &Mix::stereo([-9.5, -21.0])).unwrap();
@@ -305,6 +318,8 @@ mod tests {
         assert_eq!(restored[1].input, 1);
         assert_eq!(restored[0].keys, [0, 59]);
         assert_eq!(restored[1].keys, [60, 127]);
+        assert_eq!(restored[0].transpose, Transpose::Custom(-12));
+        assert_eq!(restored[1].transpose, Transpose::Off);
         assert_eq!(mix, Mix::stereo([-9.5, -21.0]));
         assert_eq!(restored[0].mapping().map(31), None);
         assert_eq!(restored[1].mapping().map(31), Some(31));
@@ -336,7 +351,8 @@ mod tests {
             "DELETE FROM patches",
             "PRAGMA user_version=1",
             "PRAGMA user_version=2",
-            "PRAGMA user_version=4",
+            "PRAGMA user_version=3",
+            "PRAGMA user_version=5",
             "PRAGMA application_id=0",
         ] {
             save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
@@ -361,6 +377,10 @@ mod tests {
             },
             Spec {
                 keys: [0, 128],
+                ..fixture()
+            },
+            Spec {
+                transpose: Transpose::Custom(-49),
                 ..fixture()
             },
         ] {
@@ -394,7 +414,9 @@ mod tests {
         rewrite(&old, 1, |manifest| {
             manifest.as_object_mut().unwrap().remove("mix");
             for layer in manifest["layers"].as_array_mut().unwrap() {
-                layer.as_object_mut().unwrap().remove("keys");
+                let fields = layer.as_object_mut().unwrap();
+                fields.remove("keys");
+                fields.remove("transpose");
             }
             manifest["layers"][0]["gain_db"] = (-13.25).into();
             manifest["layers"][1]["gain_db"] = (-60.0).into();
@@ -411,6 +433,12 @@ mod tests {
         assert_eq!(options.routing.outputs[0].name, "monitor");
         assert_eq!(options.mix, Mix::stereo([-13.25, -60.0]));
         assert!(options.layers.iter().all(|layer| layer.keys == [0, 127]));
+        assert!(
+            options
+                .layers
+                .iter()
+                .all(|layer| layer.transpose == Transpose::Global)
+        );
         save(&new, &options.layers, &options.mix).unwrap();
         let reopened = [
             "new-input".into(),
@@ -452,14 +480,66 @@ mod tests {
                 .remove("keys");
         });
         assert!(load(&path).is_err());
-        rewrite(&path, 2, |_| {});
+        rewrite(&path, 2, |manifest| {
+            manifest["layers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("transpose");
+        });
         let (layers, restored) = load(&path).unwrap();
         assert_eq!(restored, mix);
         assert_eq!(layers[0].keys, [0, 127]);
+        assert_eq!(layers[0].transpose, Transpose::Global);
         assert_eq!(layers[0].velocity, fixture().velocity);
         let copy = dir.path().join("copy.rindra");
         save(&copy, &layers, &restored).unwrap();
         assert_eq!(load(&copy).unwrap().0[0].keys, [0, 127]);
+    }
+
+    #[test]
+    fn schema_three_preserves_splits_and_defaults_to_global_on_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("split.rindra");
+        save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
+        rewrite(&path, 3, |manifest| {
+            manifest["layers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("transpose");
+        });
+        let original = std::fs::read(&path).unwrap();
+        let (layers, mix) = load(&path).unwrap();
+        assert_eq!(layers[0].keys, [0, 59]);
+        assert_eq!(layers[0].transpose, Transpose::Global);
+        let copy = dir.path().join("upgraded.rindra");
+        save(&copy, &layers, &mix).unwrap();
+        let (restored, _) = load(&copy).unwrap();
+        assert_eq!(restored[0].transpose, Transpose::Global);
+        assert_eq!(restored[0].keys, layers[0].keys);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn new_racks_require_a_valid_transpose_on_every_layer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("layers.rindra");
+        let mut second = fixture();
+        second.transpose = Transpose::Custom(0);
+        save(&path, &[fixture(), second], &Mix::stereo([-20.0; 2])).unwrap();
+        assert_eq!(load(&path).unwrap().0[1].transpose, Transpose::Custom(0));
+        for setting in ["49", "-49", "follow", "3.5", ""] {
+            rewrite(&path, VERSION, |manifest| {
+                manifest["layers"][1]["transpose"] = setting.into();
+            });
+            assert!(load(&path).is_err(), "{setting}");
+        }
+        rewrite(&path, VERSION, |manifest| {
+            manifest["layers"][1]
+                .as_object_mut()
+                .unwrap()
+                .remove("transpose");
+        });
+        assert!(load(&path).is_err());
     }
 
     #[test]
