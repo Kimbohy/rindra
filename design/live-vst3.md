@@ -22,11 +22,12 @@ export RINDRA_TEST_SYNTH=/usr/lib/vst3/Nekobi.vst3
 cargo test --locked --release -p rindra-worker -- --ignored --nocapture
 ./scripts/check-pipewire.sh --vst3
 RINDRA_TEST_VST3_FRAMES=256 ./scripts/check-pipewire.sh --vst3
+RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 ```
 
 The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with Kars 1.1.0. It varies block lengths, sends notes, CC64 and releases, resets the generation, verifies silence and plays a fresh note. Both DPF plugins logged an assertion for controller number 130 during mapping discovery. The adapter queries this number for program changes. Neither worker exited during these tests. The checks do not establish that the instruments respond musically to sustain.
 
-The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard layers two C5 voices at the shared split point. The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh E4.
+The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. The current test assigns each layer a [transpose mode](#per-layer-transpose-and-tuning). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
 
 ## Original recorded results
 
@@ -79,4 +80,27 @@ The final six runs at `e3dfddd` all passed on Debian at 48 kHz. The check fails 
 
 Two earlier 128-frame checks failed. The first recording was discarded before the error could be diagnosed. The second had two 128-frame gaps starting at frames 118,912 and 138,240. The measured levels before and after retry matched the split. PipeWire reported errors on the virtual sink, recorder and player, even though the surviving worker had no late replies and the player reported zero output xruns. The cause remains open. See also the [console timing observations](pipewire-baseline.md#monitor-only-console-return).
 
-On failure, `--vst3` keeps available audio and logs under `target/rindra-vst3.*`. In that directory, compare `recording.log` with `player.log`, the daemon logs and `graph.log` when `pw-top` is installed. To recheck a saved performance from the repository root, pass its `live.f32` and `attack-ms` paths to `python3 scripts/check-live.py`. The marker measures time from the held C4 to the fresh C5 after retry. A separate test that inserted a 128-frame gap into a temporary recording failed at the injected frame and preserved the diagnostic files.
+On failure, `--vst3` keeps available audio and logs under `target/rindra-vst3.*`. In that directory, compare `recording.log` with `player.log`, the daemon logs and `graph.log` when `pw-top` is installed. To recheck a saved performance from the repository root, pass its `live.f32` and `attack-ms` paths to the matching revision of `python3 scripts/check-live.py`. Add `44100` as the third argument for a 44.1 kHz run. The marker measures time from the held C4 to the fresh C5 after retry. A separate test that inserted a 128-frame gap into a temporary recording failed at the injected frame and preserved the diagnostic files.
+
+## Per-layer transpose and tuning
+
+On 28 December 2026 the [live test](../src/audio/play/performance.rs) at `e2658df` saved a schema 4 rack during a temporary +12 shift. The new player started at zero. It held C4 on the Global layer, changed live transpose to +5 and played physical C5 on the second keyboard. The two new voices should sound seven and twelve semitones above the held note.
+
+| Layer | Mode | Expected MIDI behavior |
+|---|---|---|
+| 1 | Global | The held C4 stays at 60. After Panic, a fresh E4 (64) sends A4 (69). |
+| 2 | Fixed −5 | Physical C5 sends G4 (67). After retry, the next physical C5 restores G4. |
+| 3 | Off | Physical C5 sends C5 (72) until the worker exits. |
+
+The [recording check](../scripts/check-live.py) measures the first note and tests the fifth and octave relative to it in 180 ms Hann windows. It checks the disappearance and return of the expected intervals through worker loss and retry, and looks for 440 Hz after Panic. Separate [simulated worker tests](../src/audio/play/tests.rs) check the exact MIDI messages, releases and omission of pitches outside 0–127.
+
+All four recordings passed the interval and recovery checks. The 44.1 kHz runs also passed the initial tuning check. The default 48 kHz runs printed a tuning warning. `RINDRA_TEST_VST3_RATE` changes only the private test daemon and recorder.
+
+| Rate (Hz) | Frames | Initial C4 (Hz) | Worst render (ms) | Late callbacks on survivor / replacement |
+|---:|---:|---:|---:|---:|
+| 44,100 | 128 | 261 | 0.191 | 1 / 1 |
+| 44,100 | 256 | 261 | 0.092 | 0 / 0 |
+| 48,000 | 128 | 285 | 0.085 | 0 / 0 |
+| 48,000 | 256 | 285 | 0.094 | 0 / 0 |
+
+**Open tuning issue with Nekobi 1.1.0.** C4 should be about 261.63 Hz. The initial 285 Hz also occurred in a recording made before per-layer transpose. In a separate offline test using the worker’s instrument loader, the first Nekobi instance rendered MIDI note 69 near 479 Hz at 48 kHz and 440 Hz at 44.1 kHz. At 48 kHz a replacement loaded while the previous instance was still present could play at 440 Hz. The cause remains open. Check tuning on startup and after recovery. The player applies no plugin-specific correction.

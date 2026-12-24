@@ -86,6 +86,10 @@ One earlier run reported unequal left and right sine samples within a pair. The 
 
 The device list uses the channel count reported by CPAL. On this machine a virtual sink with four positions and no explicit `audio.channels` property appeared as stereo. Check the active device profile and verify the sockets with a quiet tone. Physical output wiring, simultaneous devices with separate clocks and Windows playback remain unverified.
 
+### Additional output-pair checks on 28 December
+
+During the per-layer transpose work, two 128-frame runs reported an unexpected pitch in a 25 ms analysis window. The first recording had abrupt jumps and a 128-frame gap. The second had a 256-frame gap. Fitting a combination of 440 and 880 Hz to each 128-frame block in the flagged windows gave an unwanted component below 0.000002 peak amplitude. The jumps and silence can spread energy across frequencies in the longer windows. These recordings show discontinuities. The cause is still open. The final run passed with the original thresholds. The failed recordings remain under `target/rindra-pairs.*` on the test machine.
+
 ## Monitor-only console return
 
 On 28 December 2026 the [performance test](../src/audio/play/capture/performance.rs) at `a880a38` used a virtual four-channel console, a spare source, a MIDI keyboard and a four-channel sink on the same private PipeWire server. It requires `pw-play` in addition to the keyboard test prerequisites. No physical input or output is needed.

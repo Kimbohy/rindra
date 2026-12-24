@@ -26,7 +26,11 @@ The simulated external knob sends CC 21. From minimum to maximum it moves Concer
 | Off | C4 | C4 |
 | Custom −12 | C3 | C3 |
 
-Custom replaces the global value in this proposal. Keep the physical split points stable. Only new notes use a changed transpose. Releases still address the notes originally sent. The preview limits of ±12 semitones globally and ±24 per instrument are illustrative.
+### Implemented transpose in the CLI
+
+The [player](../README.md#transpose-individual-layers) follows the table above. A fixed shift replaces the global value. Physical splits stay in place. Only new notes follow a changed global value. Releases still address the notes originally sent. Both the global command and fixed layer settings accept whole semitones from −48 through 48. The ranges in the interactive study are illustrative.
+
+The [saved rack](project-storage.md#implemented-rack-snapshots) keeps each layer’s choice. Opening starts global transpose at zero. The live CLI has a single scene. The [worker tests](../src/audio/play/tests.rs) check the MIDI pitches and the [recording](live-vst3.md#per-layer-transpose-and-tuning) checks the resulting intervals through recovery.
 
 ## Playing and editing
 
