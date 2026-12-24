@@ -36,6 +36,15 @@ unset PIPEWIRE_REMOTE PIPEWIRE_CORE PIPEWIRE_CONFIG_DIR PIPEWIRE_CONFIG_NAME
 export PIPEWIRE_RUNTIME_DIR="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_STATE_HOME="$tmp"
 export XDG_CONFIG_HOME="$tmp" GIO_USE_VFS=local
 
+rate=48000
+if [[ $mode == --vst3 ]]; then
+    rate=${RINDRA_TEST_VST3_RATE:-48000}
+    [[ $rate == 48000 || $rate == 44100 ]] || { echo "Choose 44100 or 48000 Hz." >&2; exit 1; }
+    # Change only this test daemon. Keep playback and recording at the same rate.
+    mkdir -p "$tmp/pipewire/pipewire.conf.d"
+    echo "context.properties = { default.clock.rate = $rate }" >"$tmp/pipewire/pipewire.conf.d/rate.conf"
+fi
+
 pipewire >"$tmp/pipewire.log" 2>&1 &
 children+=("$!")
 for _ in {1..100}; do
@@ -84,7 +93,7 @@ id=pipewire:rindra-test-sink
 # Refuse to send even a test tone if the server has any other output.
 [[ $("$binary" outputs | grep '^  pipewire:') == "  $id" ]] || exit 1
 record() {
-    pw-record --raw --target "${2:-rindra-test-sink}" --rate 48000 --format f32 \
+    pw-record --raw --target "${2:-rindra-test-sink}" --rate "$rate" --format f32 \
         --channels "$channels" --channel-map "${positions// /,}" \
         --properties="{ stream.capture.sink=true stream.dont-remix=true node.dont-reconnect=true node.name=capture-$1 }" \
         - >"$tmp/$1.f32" &
@@ -103,13 +112,14 @@ record monitor
 timeout 10s "$binary" check "$id" --tone --frames "$frames" --pair "$pair"
 finish_recording "$recorder"
 
-python3 - "$tmp/monitor.f32" "$channels" <<'PY'
+python3 - "$tmp/monitor.f32" "$channels" "$rate" <<'PY'
 from array import array
 from pathlib import Path
 import sys
 
 data = array("f", Path(sys.argv[1]).read_bytes())
 channels = int(sys.argv[2])
+rate = int(sys.argv[3])
 if len(data) % channels or any(any(data[i::channels]) for i in range(channels - 2)):
     sys.exit("Unexpected audio outside the selected pair or partial frame")
 starts = []
@@ -118,10 +128,10 @@ for index in range(channels - 2, channels):
     active = [i for i, sample in enumerate(channel) if abs(sample) > 1e-6]
     if not active or not 0.0099 < max(map(abs, channel)) <= 0.01001:
         sys.exit("Missing tone or incorrect peak")
-    if abs(active[-1] - active[0] - 19200) > 8:
+    if abs(active[-1] - active[0] - rate * 2 // 5) > 8:
         sys.exit("Incorrect burst duration")
     starts.append(active[0])
-if starts[1] - starts[0] != 36000:
+if starts[1] - starts[0] != rate * 3 // 4:
     sys.exit("Incorrect channel order or separation")
 print("PASS stereo level, duration and channel order")
 PY
@@ -143,7 +153,8 @@ if [[ $mode == --vst3 ]]; then
         timeout 60s cargo test --locked --release -p rindra --features audio,midi \
         private_vst3_performance -- --ignored --nocapture 2>&1 | tee "$tmp/player.log"
     finish_recording "$recorder"
-    python3 scripts/check-live.py "$tmp/live.f32" "$RINDRA_TEST_MARKER" 2>&1 | tee "$tmp/recording.log"
+    grep -q "VST3 worker delay · $frames frames at $rate Hz" "$tmp/player.log"
+    python3 scripts/check-live.py "$tmp/live.f32" "$RINDRA_TEST_MARKER" "$rate" 2>&1 | tee "$tmp/recording.log"
 fi
 
 if [[ $mode == --return ]]; then

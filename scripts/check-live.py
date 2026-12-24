@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 stereo = array("f", Path(sys.argv[1]).read_bytes())
+rate = int(sys.argv[3]) if len(sys.argv) > 3 else 48000
 left = stereo[::2]
 if not left or left != stereo[1::2] or not all(isfinite(v) and abs(v) < 0.25 for v in left):
     sys.exit("Expected finite unclipped dual mono")
@@ -13,24 +14,28 @@ if not left or left != stereo[1::2] or not all(isfinite(v) and abs(v) < 0.25 for
 # Measure relative to the first audible attack. Startup and Rust test build
 # time vary. Admitting the low key or soft attack shifts the entire sequence.
 start = next((i for i, x in enumerate(left) if abs(x) > 1e-5), None)
-if start is None or len(left) < start + 2 * 48000:
+if start is None or len(left) < start + 2 * rate:
     sys.exit("Missing or short performance")
 
 
+def frame_at(ms):
+    return start + ms * rate // 1000
+
+
 def section(begin_ms, end_ms):
-    return left[start + begin_ms * 48:start + end_ms * 48]
+    return left[frame_at(begin_ms):frame_at(end_ms)]
 
 
 def spectrum(begin_ms):
     """Measure sinusoidal amplitude in a 180 ms Hann window."""
     samples = section(begin_ms, begin_ms + 180)
     n = len(samples)
-    if n != 180 * 48:
+    if n != 180 * rate // 1000:
         sys.exit("Short pitch measurement")
     weighted = [v * (1 - cos(tau * i / n)) for i, v in enumerate(samples)]
 
     def level(hz):
-        step = tau * hz / 48000
+        step = tau * hz / rate
         x = sum(v * cos(step * i) for i, v in enumerate(weighted))
         y = sum(v * sin(step * i) for i, v in enumerate(weighted))
         return 2 * hypot(x, y) / n
@@ -43,7 +48,7 @@ def spectrum(begin_ms):
 attack = int(Path(sys.argv[2]).read_text())
 hold = section(50, attack + 300)
 longest = 0
-frame = start + 50 * 48
+frame = frame_at(50)
 for quiet, run in groupby(hold, lambda x: abs(x) < 1e-7):
     count = sum(1 for _ in run)
     if quiet and count > longest:
@@ -71,8 +76,12 @@ first = spectrum(60)
 reference = max(range(250, 301), key=first)
 if first(reference) < 0.004:
     sys.exit("Missing initial C4 after reopening the rack")
-if abs(reference - 261.63) > 2:
+if abs(reference - 261.63) <= 2:
+    print(f"PASS initial C4 near {reference} Hz at {rate} Hz")
+elif rate == 48000 and abs(reference - 285) <= 2:
     print(f"Tuning warning · initial C4 measured near {reference} Hz (expected 261.63 Hz)")
+else:
+    sys.exit(f"Expected C4 at {rate} Hz, measured near {reference} Hz")
 
 # The shared C5 becomes G4 on layer 2 and stays C5 on layer 3. The live
 # +5 applies only to fresh global notes. C4's own second harmonic stays
