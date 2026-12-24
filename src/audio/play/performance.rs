@@ -1,5 +1,6 @@
 //! Exercise real plugin failures only on a private virtual audio device.
 use crate::midi::virtual_ports::keyboard;
+use rindra_core::Transpose;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -39,6 +40,8 @@ fn private_vst3_performance() {
             "--keys",
             "72",
             "127",
+            "--layer-transpose",
+            "-5",
             "--gain",
             "-24",
             "--vst3",
@@ -48,6 +51,8 @@ fn private_vst3_performance() {
             "--keys",
             "0",
             "72",
+            "--layer-transpose",
+            "off",
             "--gain",
             "-24",
             "--bus",
@@ -99,6 +104,9 @@ fn private_vst3_performance() {
     assert_eq!(layers[0].keys, [60, 64]);
     assert_eq!(layers[1].keys, [72, 127]);
     assert_eq!(layers[2].keys, [0, 72]);
+    assert_eq!(layers[0].transpose, Transpose::Global);
+    assert_eq!(layers[1].transpose, Transpose::Custom(-5));
+    assert_eq!(layers[2].transpose, Transpose::Off);
     assert_eq!(layers[0].velocity, [80, 127]);
     assert_eq!(layers[1].input, 1);
     use super::mix::Setup;
@@ -180,7 +188,11 @@ fn private_vst3_performance() {
     pause(100);
     let start = std::time::Instant::now();
     first.send(&[0x90, 60, 110]).unwrap();
-    pause(300);
+    // Hold C4 across a global change. The shared physical C5 should still
+    // play G4 on the fixed layer and C5 on the bypassed layer.
+    pause(150);
+    writeln!(console, "transpose 5").unwrap();
+    pause(150);
     second.send(&[0x90, 72, 110]).unwrap(); // shared boundary of layers 2 and 3
     pause(300);
     signal(workers[1], "-STOP");
@@ -209,7 +221,7 @@ fn private_vst3_performance() {
     )
     .unwrap();
     pause(300);
-    first.send(&[0x90, 64, 110]).unwrap();
+    first.send(&[0x90, 64, 110]).unwrap(); // global +5 now plays A4
     pause(350);
     first.send(&[0x80, 64, 0]).unwrap();
     pause(250);

@@ -1,7 +1,7 @@
 """Check the recorded Nekobi fault sequence in the private PipeWire test."""
 from array import array
 from itertools import groupby
-from math import isfinite
+from math import cos, hypot, isfinite, sin, tau
 from pathlib import Path
 import sys
 
@@ -19,6 +19,23 @@ if start is None or len(left) < start + 2 * 48000:
 
 def section(begin_ms, end_ms):
     return left[start + begin_ms * 48:start + end_ms * 48]
+
+
+def spectrum(begin_ms):
+    """Measure sinusoidal amplitude in a 180 ms Hann window."""
+    samples = section(begin_ms, begin_ms + 180)
+    n = len(samples)
+    if n != 180 * 48:
+        sys.exit("Short pitch measurement")
+    weighted = [v * (1 - cos(tau * i / n)) for i, v in enumerate(samples)]
+
+    def level(hz):
+        step = tau * hz / 48000
+        x = sum(v * cos(step * i) for i, v in enumerate(weighted))
+        y = sum(v * sin(step * i) for i, v in enumerate(weighted))
+        return 2 * hypot(x, y) / n
+
+    return level
 
 
 # One instrument, all three, one frozen, then one killed. A missing worker
@@ -46,4 +63,30 @@ if before > 1.1 * peaks[3] or after < 1.15 * before:
     sys.exit(f"Expected the recovered layer only on the fresh C5: {before}, {after}")
 if any(section(attack + 420, attack + 580)) or max(map(abs, section(attack + 720, attack + 900))) < 0.001:
     sys.exit("Panic did not silence the rack or the next attack failed")
-print(f"PASS saved splits, velocity, stall, exit, retry, fresh attack and Panic · longest silence during hold {longest} frames")
+
+# Nekobi can start sharp at 48 kHz. Measure the two intervals from the
+# surviving note and report absolute tuning separately. A saved live +12
+# would move the entire fundamental outside this C4 search window.
+first = spectrum(60)
+reference = max(range(250, 301), key=first)
+if first(reference) < 0.004:
+    sys.exit("Missing initial C4 after reopening the rack")
+if abs(reference - 261.63) > 2:
+    print(f"Tuning warning · initial C4 measured near {reference} Hz (expected 261.63 Hz)")
+
+# The shared C5 becomes G4 on layer 2 and stays C5 on layer 3. The live
+# +5 applies only to fresh global notes. C4's own second harmonic stays
+# below the threshold used to identify the extra octave voice.
+fixed = reference * 2 ** (7 / 12)
+octave = reference * 2
+for ms, expect_fixed, expect_octave in [
+    (360, True, True), (660, False, True), (960, False, False),
+    (attack - 220, False, False), (attack + 60, True, False),
+]:
+    level = spectrum(ms)
+    notes = [level(hz) for hz in (reference, fixed, octave)]
+    if [v > 0.0025 for v in notes] != [True, expect_fixed, expect_octave]:
+        sys.exit(f"Unexpected held, fixed and bypassed levels at {ms} ms: {notes}")
+if spectrum(attack + 720)(440) < 0.004:
+    sys.exit("Expected physical E4 to play A4 after live transpose +5 and Panic")
+print(f"PASS saved splits, velocity, per-layer transpose, stall, exit, retry and Panic · longest silence during hold {longest} frames")
