@@ -2,7 +2,7 @@
 
 [Open the Studio Strings editor](rindra.html#velocity) · [Keyboard splits](midi-routing.md) · [Held notes](midi-engine.md) · [Product design](conception.md)
 
-**Proposal for review.** Give each layer two choices. The trigger range decides which strikes play it. The response curve decides how strongly it plays each accepted strike. Keep the settings with that layer in its scene.
+The trigger range decides which strikes play a layer. The response curve decides how strongly it plays each accepted strike. The [command-line player](../README.md#shape-velocity-per-layer) implements both. The interactive editor and scene controls below are proposals.
 
 ![A strike at 90 on Stage 88 sends 90 to the piano, 37 to the strings and 90 to the pad.](velocity.png)
 
@@ -34,9 +34,15 @@ This compares two alternative settings for **one** strings layer. Use **Immediat
 4. Set `u = (r − 1) / 126`. Linear uses `u`, Soft uses `√u` and Hard uses `u²`. Convert the result back with `1 + 126 × result`, round once, then limit to 1–127. Fixed bypasses this calculation. The Rack and the keyboard example use the same mapping function.
 5. Send to the matching destination after its transpose rules. Keep the [original note ownership](midi-engine.md#remember-each-press-until-its-release) through range edits, pedal holds and scene changes. A new curve affects the next attack. Never move a mixer fader to imitate a per-note response.
 
-## Future implementation checks
+## Implemented in the player
 
-Prepare the 127 possible attack results for a layer off the audio thread. Publish a complete table together with the layer's routes at a block boundary. Save the control values with the scene and regenerate the table on load. A monitor send, fader and temporary transpose remain separate from these edits.
+Set the range, curve and optional ramp in any order after the layer's `--vst3` path. Omit the ramp for Immediate. The [startup checks](../src/audio/play/response.rs) reject ramps for Fixed, for a minimum of 1 and for single-velocity ranges. The [core](../crates/rindra-core/src/controls.rs) prepares all 127 attack results before playback. The [rack](project-storage.md#implemented-rack-snapshots) stores the controls and rebuilds the table on open.
+
+[Worker tests](../src/audio/play/tests.rs) check the piano and strings values above, repeated strikes, split boundaries and releases through a transpose change. The [recovery test](../src/audio/play/recovery.rs) checks a new strike at 90 after a worker stalls with sustain held. The replacement receives 37. See the [recorded VST3 checks](live-vst3.md#saved-velocity-response).
+
+## Further checks
+
+For live editing, publish a complete table together with the layer's routes at a block boundary. Keep monitor sends, faders and temporary transpose independent.
 
 - Hold a note at 90, raise the minimum to 100 and press the same key again. The original strings must receive their release. The second strike at 90 should skip them.
 - Test single-value ranges at 1 and 127, shared boundaries, two keyboards playing the same pitch and a physical split with transpose active.

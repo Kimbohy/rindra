@@ -46,13 +46,13 @@ Replace the quoted IDs with the ones from the lists. Start at low volume. For tw
 
 ### Play one or more VST3 instruments
 
-Use the complete paths from `scan`. Start with one instrument or layer two sounds on the same keyboard. In this example the second sound joins when the velocity reaches 80.
+Use the complete paths from `scan`. Start with one instrument or layer two sounds on the same keyboard. In this example the strings join gradually from velocity 80 to 110.
 
 ```sh
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --vst3 '/path/to/Piano.vst3'
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --frames 128 \
   --vst3 '/path/to/Piano.vst3' --gain -12 \
-  --vst3 '/path/to/Strings.vst3' --gain -18 --velocity 80 127
+  --vst3 '/path/to/Strings.vst3' --gain -18 --velocity 80 127 --velocity-ramp 110
 ```
 
 Each `--vst3` starts a new layer with its own settings. Up to 16 instances can be requested. The practical limit depends on available CPU, memory and the plugins. Use native builds for the current OS.
@@ -65,6 +65,8 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 | `--gain DB` | Initial Main and Monitor sends, from −60 to 0 dB | −18 dB |
 | `--keys MIN MAX` | Inclusive physical MIDI note numbers, before transpose | 0 to 127 |
 | `--velocity MIN MAX` | Inclusive attack range from 1 to 127 | 1 to 127 |
+| `--velocity-curve CURVE` | Choose `linear`, `soft`, `hard` or `fixed N` with N from 1 to 127 | `linear` |
+| `--velocity-ramp END` | Bring in a layer gradually from its minimum to END | Immediate |
 | `--layer-transpose MODE` | Follow `global`, bypass with `off`, or set a fixed shift from −48 to 48 semitones | `global` |
 
 VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. The mixer uses the first pair of the plugin's first active output bus or duplicates a mono output. Unavailable layers stay silent and keep their instrument numbers. A new rack needs at least one working instrument to start. An existing rack can open with every instrument offline. The player stays available for retries if the last running worker fails.
@@ -83,6 +85,14 @@ Put `--keys` after the instrument it controls. This example plays bass up to B3 
 ```
 
 Both endpoints count. Use `--keys 60 60` for a single key. Overlapping ranges play every layer whose velocity range also matches. A gap leaves those keys silent. Check the input, keys and velocity printed for each layer at startup.
+
+### Shape velocity per layer
+
+In the [piano and strings example](#play-one-or-more-vst3-instruments), a strike at 79 plays only piano. At 80 the strings receive 1. At 90 the piano receives 90 and the strings receive 37. At 110 and above both receive the played velocity. Omit `--velocity-ramp 110` for an immediate entry at 80.
+
+Each layer first checks the original key and velocity. For gradual entry, choose `1 < MIN < END ≤ MAX`. Rindra applies the [curve](design/velocity.md#routing-and-response) after the ramp. `linear` leaves the result unchanged, `soft` raises intermediate velocities and `hard` lowers them. Use `--velocity-curve fixed 96` to send 96 on every accepted strike. Fixed cannot use a ramp.
+
+Set these options at startup. Saving and retrying a layer keep its response. Only attacks change. A Note On with velocity zero still releases the original note.
 
 Hold B3, type `transpose 12` and release B3. The original bass note stops. The next B3 plays bass an octave higher. The split stays on the same physical keys. Set ranges when defining layers with `--vst3`. After you [save the rack](#save-and-reopen-a-rack), `--rack` loads those ranges as saved.
 
@@ -176,7 +186,9 @@ To reopen it, provide the local output and the same number of MIDI inputs in the
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position, key and velocity ranges and layer transpose mode, plus all buses, sends, levels and mutes accepted before the save command. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends. Saving writes a new schema 4 file and leaves the original intact.
+The rack stores each prepared patch, input position, key and velocity ranges, velocity response and layer transpose mode, plus all buses, sends, levels and mutes accepted before the save command. Saving writes a new schema 5 file and leaves the original intact.
+
+Racks from schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
 
 Live transpose resets on open. Device IDs, buffer size, plugin locations, output assignments and the console input selection stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
 

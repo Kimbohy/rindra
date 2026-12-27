@@ -27,7 +27,7 @@ RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 
 The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with Kars 1.1.0. It varies block lengths, sends notes, CC64 and releases, resets the generation, verifies silence and plays a fresh note. Both DPF plugins logged an assertion for controller number 130 during mapping discovery. The adapter queries this number for program changes. Neither worker exited during these tests. The checks do not establish that the instruments respond musically to sustain.
 
-The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. The current test assigns each layer a [transpose mode](#per-layer-transpose-and-tuning). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
+The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
 
 ## Original recorded results
 
@@ -104,3 +104,24 @@ All four recordings passed the interval and recovery checks. The 44.1 kHz runs a
 | 48,000 | 256 | 285 | 0.094 | 0 / 0 |
 
 **Open tuning issue with Nekobi 1.1.0.** C4 should be about 261.63 Hz. The initial 285 Hz also occurred in a recording made before per-layer transpose. In a separate offline test using the worker’s instrument loader, the first Nekobi instance rendered MIDI note 69 near 479 Hz at 48 kHz and 440 Hz at 44.1 kHz. At 48 kHz a replacement loaded while the previous instance was still present could play at 440 Hz. The cause remains open. Check tuning on startup and after recovery. The player applies no plugin-specific correction.
+
+## Saved velocity response
+
+On 28 December 2026 the [three-worker performance](../src/audio/play/performance.rs) at `946ed37` saved a schema 5 rack. It checked the restored velocity mappings and opened the file in a new player.
+
+| Layer | Response | Physical strike and expected MIDI velocity |
+|---|---|---|
+| 1 | Linear, range 80–127, gradual to 110 | C4 at 50 is silent. C4 at 110 sends 110. After Panic, E4 at 90 sends 37. |
+| 2 | Fixed 110 | C5 at 118 sends 110. After retry, a fresh C5 at 1 also sends 110. |
+| 3 | Hard | The same C5 at 118 sends 110 before this worker exits. |
+
+The [simulated workers](../src/audio/play/tests.rs) check exact MIDI messages for the [piano and strings example](first-playable.md#the-first-layered-rack), including overlapping presses of C4 with different velocities. The [recovery test](../src/audio/play/recovery.rs) checks the 90 and 37 attacks before and after retry with a held pedal. The replacement receives the pedal state and waits for a fresh note.
+
+The [recording check](../scripts/check-live.py) tests audible entry, intervals, continuity, retry and Panic. Audio level alone cannot identify a MIDI velocity. All four private PipeWire recordings passed, with at most one consecutive silent frame during the hold and zero reported output xruns. The [initial tuning warning](#per-layer-transpose-and-tuning) recurred at 48 kHz.
+
+| Rate (Hz) | Frames | Initial C4 (Hz) | Worst render (ms) | Late callbacks on survivor / replacement |
+|---:|---:|---:|---:|---:|
+| 44,100 | 128 | 261 | 0.188 | 1 / 1 |
+| 44,100 | 256 | 261 | 0.105 | 0 / 0 |
+| 48,000 | 128 | 285 | 0.078 | 1 / 0 |
+| 48,000 | 256 | 285 | 0.170 | 0 / 0 |
