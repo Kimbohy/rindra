@@ -191,7 +191,7 @@ impl Drop for Recovery {
 mod tests {
     use super::*;
     use crate::{
-        audio::play::{Instrument, mix::Controller},
+        audio::play::{Instrument, mix::Controller, tests::worker_block},
         midi,
         plugins::live::simulated,
     };
@@ -203,9 +203,10 @@ mod tests {
     fn rejoin_skips_held_and_queued_attacks_and_keeps_the_other_timeline() {
         let (mut input, reader) = midi::pipe();
         let (live, mut first) = simulated(8);
-        let (failed, _dead) = simulated(8);
+        let (failed, mut stalled) = simulated(8);
         let args: Vec<_> = "kb --vst3 piano.vst3 --gain 0 \
             --vst3 pad.vst3 --keys 60 60 --layer-transpose +12 \
+            --velocity 80 127 --velocity-ramp 110 \
             --bus group keys --send 2 main off --send 2 keys -40 --send keys main 0"
             .split_whitespace()
             .map(String::from)
@@ -231,9 +232,23 @@ mod tests {
         let (new, mut replacement) = simulated(8);
         let mut endpoint = Some(Box::new(new));
         let now = Instant::now();
+        let on = |key, velocity| Message::NoteOn { key, velocity };
+        let off = |key| Message::NoteOff { key, velocity: 0 };
+        let down = Message::Sustain(127);
+        let up = Message::Sustain(0);
         for i in 0..17 {
+            // Sustain both layers, then stall the second worker. A held
+            // pedal may reach the replacement, but no old notes may follow.
+            if i == 0 {
+                input.capture(now, &[0x90, 60, 90]);
+                input.capture(now, &[0xb0, 64, 127]);
+                input.capture(now, &[0x80, 60, 0]);
+            }
+            if i == 16 {
+                input.capture(now, &[0xb0, 64, 0]);
+            }
             if matches!(i, 1 | 11 | 14) {
-                input.capture(now, &[0x90, 60, 110]);
+                input.capture(now, &[0x90, 60, 90]);
             }
             if matches!(i, 12 | 13 | 15) {
                 input.capture(now, &[0x80, 60, 0]);
@@ -263,48 +278,36 @@ mod tests {
                 assert!(reply.accepted);
                 assert!(!reply.endpoint.unwrap().active());
             }
-            first
-                .step(|t, events, audio| {
-                    assert_eq!(t.generation, 0);
-                    assert_eq!(t.start, i * 8);
-                    let expected = match i {
-                        12 | 13 => 2,
-                        1 | 11 | 14 | 15 => 1,
-                        _ => 0,
-                    };
-                    assert_eq!(events.len(), expected);
-                    audio.fill([0.1; 2]);
-                    Ok(())
-                })
-                .unwrap();
+            let (ticket, events) = worker_block(&mut first, 1, 0.1);
+            assert_eq!(ticket.generation, 0);
+            assert_eq!(ticket.start, i * 8);
+            let expected: &[Message] = match i {
+                0 => &[on(60, 90), down, off(60)],
+                1 | 11 | 14 => &[on(60, 90)],
+                12 => &[off(60), on(61, 110)],
+                13 => &[off(60), off(61)],
+                15 => &[off(60)],
+                16 => &[up],
+                _ => &[],
+            };
+            assert_eq!(events, expected, "piano block {i}");
+            if i == 0 {
+                let (_, events) = worker_block(&mut stalled, 1, 0.0);
+                assert_eq!(events, [on(72, 37), down, off(72)]);
+            }
             if i >= 12 {
-                replacement
-                    .step(|t, events, audio| {
-                        audio.fill(if i == 14 { [0.5; 2] } else { [0.0; 2] });
-                        assert!(t.generation > 0);
-                        assert_eq!(t.start, i * 8);
-                        assert_eq!(events.len(), usize::from(matches!(i, 14 | 15)));
-                        if i == 14 {
-                            assert_eq!(
-                                events[0].message,
-                                Message::NoteOn {
-                                    key: 72,
-                                    velocity: 110
-                                }
-                            );
-                        }
-                        if i == 15 {
-                            assert_eq!(
-                                events[0].message,
-                                Message::NoteOff {
-                                    key: 72,
-                                    velocity: 0
-                                }
-                            );
-                        }
-                        Ok(())
-                    })
-                    .unwrap();
+                let level = if i == 14 { 0.5 } else { 0.0 };
+                let (ticket, events) = worker_block(&mut replacement, 1, level);
+                assert!(ticket.generation > 0);
+                assert_eq!(ticket.start, i * 8);
+                let expected: &[Message] = match i {
+                    12 => &[down],
+                    14 => &[on(72, 37)],
+                    15 => &[off(72)],
+                    16 => &[up],
+                    _ => &[],
+                };
+                assert_eq!(events, expected, "replacement block {i}");
             }
             if i > 0 {
                 // A fresh attack at 14 returns one block later through the

@@ -33,6 +33,8 @@ fn private_vst3_performance() {
             "--velocity",
             "80",
             "127",
+            "--velocity-ramp",
+            "110",
             "--vst3",
             &vst,
             "--input",
@@ -42,6 +44,9 @@ fn private_vst3_performance() {
             "127",
             "--layer-transpose",
             "-5",
+            "--velocity-curve",
+            "fixed",
+            "110",
             "--gain",
             "-24",
             "--vst3",
@@ -53,6 +58,8 @@ fn private_vst3_performance() {
             "72",
             "--layer-transpose",
             "off",
+            "--velocity-curve",
+            "hard",
             "--gain",
             "-24",
             "--bus",
@@ -108,6 +115,9 @@ fn private_vst3_performance() {
     assert_eq!(layers[1].transpose, Transpose::Custom(-5));
     assert_eq!(layers[2].transpose, Transpose::Off);
     assert_eq!(layers[0].velocity, [80, 127]);
+    assert_eq!(layers[0].mapping().map(90), Some(37));
+    assert_eq!(layers[1].mapping().map(1), Some(110));
+    assert_eq!(layers[2].mapping().map(118), Some(110));
     assert_eq!(layers[1].input, 1);
     use super::mix::Setup;
     let mut expected = super::mix::Mix::stereo([-18.0, -24.0, -24.0]);
@@ -193,7 +203,8 @@ fn private_vst3_performance() {
     pause(150);
     writeln!(console, "transpose 5").unwrap();
     pause(150);
-    second.send(&[0x90, 72, 110]).unwrap(); // shared boundary of layers 2 and 3
+    // At the shared boundary, Fixed and Hard both send 110 for this strike.
+    second.send(&[0x90, 72, 118]).unwrap();
     pause(300);
     signal(workers[1], "-STOP");
     pause(300);
@@ -212,7 +223,7 @@ fn private_vst3_performance() {
     pause(250);
     second.send(&[0x80, 71, 0]).unwrap();
     let attack = start.elapsed().as_millis();
-    second.send(&[0x90, 72, 110]).unwrap();
+    second.send(&[0x90, 72, 1]).unwrap(); // Fixed still sends 110 after retry
     pause(350);
     writeln!(console, "panic").unwrap();
     std::fs::write(
@@ -221,7 +232,7 @@ fn private_vst3_performance() {
     )
     .unwrap();
     pause(300);
-    first.send(&[0x90, 64, 110]).unwrap(); // global +5 now plays A4
+    first.send(&[0x90, 64, 90]).unwrap(); // global +5 plays A4 at velocity 37
     pause(350);
     first.send(&[0x80, 64, 0]).unwrap();
     pause(250);
