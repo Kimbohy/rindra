@@ -4,6 +4,7 @@ mod mix;
 mod options;
 mod rack;
 mod recovery;
+mod response;
 mod synth;
 
 use super::stream::{self, Render};
@@ -126,12 +127,13 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                 }
             };
             println!(
-                "  Input {} · keys {}–{} · velocity {}–{} · transpose {}",
+                "  Input {} · keys {}–{} · velocity {}–{} · {} · transpose {}",
                 spec.input + 1,
                 spec.keys[0],
                 spec.keys[1],
                 spec.velocity[0],
                 spec.velocity[1],
+                spec.response,
                 spec.transpose_setting()
             );
             layers.push(Instrument::plugin(spec, remote));

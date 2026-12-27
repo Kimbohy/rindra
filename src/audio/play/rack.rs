@@ -1,6 +1,6 @@
 //! Immutable rack snapshots. No hardware identifiers, paths or live MIDI.
 //! A saved document cannot direct the host to load a particular executable.
-use super::{mix::Mix, options::Spec};
+use super::{mix::Mix, options::Spec, response::Response};
 use crate::plugins::live::{Plugin, Snapshot};
 use rindra_core::Transpose;
 use rindra_protocol::{Class, MAX_STATE, valid_id};
@@ -13,7 +13,7 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
-const VERSION: i32 = 4;
+const VERSION: i32 = 5;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -27,6 +27,8 @@ struct Layer {
     // A missing range means all keys only in schemas 1 and 2.
     keys: Option<[u8; 2]>,
     velocity: [u8; 2],
+    // Through schema 4 every layer played accepted velocities unchanged.
+    response: Option<Response>,
     // Schema 4 stores the layer's mode, never the live global shift.
     transpose: Option<String>,
     class: Class,
@@ -83,6 +85,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
             gain_db: None,
             keys: Some(spec.keys),
             velocity: spec.velocity,
+            response: Some(spec.response),
             transpose: Some(spec.transpose_setting()),
             class: snap.class.clone(),
             captured_at: snap.captured_at,
@@ -112,6 +115,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
             a.input != b.input
                 || a.keys != b.keys
                 || a.velocity != b.velocity
+                || a.response != b.response
                 || a.transpose != b.transpose
                 || a.plugin.snapshot != b.plugin.snapshot
         })
@@ -175,6 +179,12 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
         {
             return Err("Invalid plugin identity, input or velocity range.".into());
         }
+        let response = match (version, layer.response) {
+            (1..=4, None) => Response::default(),
+            (5..=VERSION, Some(response)) => response,
+            _ => return Err("Velocity response does not match the rack schema.".into()),
+        };
+        response.validate(layer.velocity)?;
         let bytes = match states.entry(layer.state) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -195,6 +205,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             input: layer.input,
             keys,
             velocity: layer.velocity,
+            response,
             transpose,
             plugin: Plugin {
                 snapshot: Some(Snapshot {
@@ -249,12 +260,17 @@ impl Drop for Writer {
 mod tests {
     use super::super::options::Options;
     use super::*;
+    use rindra_core::Curve;
 
     fn fixture() -> Spec {
         Spec {
             input: 0,
             keys: [0, 59],
             velocity: [32, 99],
+            response: Response {
+                curve: Curve::Soft,
+                ramp_end: Some(64),
+            },
             transpose: Transpose::Custom(-12),
             plugin: Plugin {
                 path: "private/path.vst3".into(),
@@ -284,6 +300,10 @@ mod tests {
             input: 1,
             keys: [60, 127],
             velocity: [1, 127],
+            response: Response {
+                curve: Curve::Fixed(96),
+                ramp_end: None,
+            },
             transpose: Transpose::Off,
             ..first.clone()
         };
@@ -320,9 +340,12 @@ mod tests {
         assert_eq!(restored[1].keys, [60, 127]);
         assert_eq!(restored[0].transpose, Transpose::Custom(-12));
         assert_eq!(restored[1].transpose, Transpose::Off);
+        assert_eq!(restored[0].response, first.response);
+        assert_eq!(restored[1].response.curve, Curve::Fixed(96));
         assert_eq!(mix, Mix::stereo([-9.5, -21.0]));
         assert_eq!(restored[0].mapping().map(31), None);
-        assert_eq!(restored[1].mapping().map(31), Some(31));
+        assert_eq!(restored[0].mapping().map(32), Some(1));
+        assert_eq!(restored[1].mapping().map(31), Some(96));
         assert!(restored[0].plugin.path.as_os_str().is_empty());
         assert!(restored[0].plugin.preset.is_none());
     }
@@ -352,7 +375,8 @@ mod tests {
             "PRAGMA user_version=1",
             "PRAGMA user_version=2",
             "PRAGMA user_version=3",
-            "PRAGMA user_version=5",
+            "PRAGMA user_version=4",
+            "PRAGMA user_version=6",
             "PRAGMA application_id=0",
         ] {
             save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
@@ -417,6 +441,7 @@ mod tests {
                 let fields = layer.as_object_mut().unwrap();
                 fields.remove("keys");
                 fields.remove("transpose");
+                fields.remove("response");
             }
             manifest["layers"][0]["gain_db"] = (-13.25).into();
             manifest["layers"][1]["gain_db"] = (-60.0).into();
@@ -432,6 +457,12 @@ mod tests {
         let options = Options::parse(&args).unwrap();
         assert_eq!(options.routing.outputs[0].name, "monitor");
         assert_eq!(options.mix, Mix::stereo([-13.25, -60.0]));
+        assert!(
+            options
+                .layers
+                .iter()
+                .all(|layer| layer.response == Response::default())
+        );
         assert!(options.layers.iter().all(|layer| layer.keys == [0, 127]));
         assert!(
             options
@@ -481,16 +512,16 @@ mod tests {
         });
         assert!(load(&path).is_err());
         rewrite(&path, 2, |manifest| {
-            manifest["layers"][0]
-                .as_object_mut()
-                .unwrap()
-                .remove("transpose");
+            let fields = manifest["layers"][0].as_object_mut().unwrap();
+            fields.remove("transpose");
+            fields.remove("response");
         });
         let (layers, restored) = load(&path).unwrap();
         assert_eq!(restored, mix);
         assert_eq!(layers[0].keys, [0, 127]);
         assert_eq!(layers[0].transpose, Transpose::Global);
         assert_eq!(layers[0].velocity, fixture().velocity);
+        assert_eq!(layers[0].response, Response::default());
         let copy = dir.path().join("copy.rindra");
         save(&copy, &layers, &restored).unwrap();
         assert_eq!(load(&copy).unwrap().0[0].keys, [0, 127]);
@@ -502,14 +533,14 @@ mod tests {
         let path = dir.path().join("split.rindra");
         save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
         rewrite(&path, 3, |manifest| {
-            manifest["layers"][0]
-                .as_object_mut()
-                .unwrap()
-                .remove("transpose");
+            let fields = manifest["layers"][0].as_object_mut().unwrap();
+            fields.remove("transpose");
+            fields.remove("response");
         });
         let original = std::fs::read(&path).unwrap();
         let (layers, mix) = load(&path).unwrap();
         assert_eq!(layers[0].keys, [0, 59]);
+        assert_eq!(layers[0].response, Response::default());
         assert_eq!(layers[0].transpose, Transpose::Global);
         let copy = dir.path().join("upgraded.rindra");
         save(&copy, &layers, &mix).unwrap();
@@ -517,6 +548,56 @@ mod tests {
         assert_eq!(restored[0].transpose, Transpose::Global);
         assert_eq!(restored[0].keys, layers[0].keys);
         assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn schema_four_keeps_velocity_limits_and_upgrades_to_immediate_linear() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transpose.rindra");
+        save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
+        rewrite(&path, VERSION, |manifest| {
+            manifest["layers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("response");
+        });
+        assert!(load(&path).is_err());
+        rewrite(&path, 4, |_| {});
+        let original = std::fs::read(&path).unwrap();
+        let (layers, mix) = load(&path).unwrap();
+        assert_eq!(layers[0].response, Response::default());
+        let copy = dir.path().join("copy.rindra");
+        save(&copy, &layers, &mix).unwrap();
+        let (restored, _) = load(&copy).unwrap();
+        assert_eq!(restored[0].transpose, Transpose::Custom(-12));
+        let mapping = restored[0].mapping();
+        for v in 0..=127 {
+            assert_eq!(mapping.map(v), (32..=99).contains(&v).then_some(v));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn invalid_velocity_settings_are_rejected_even_with_correct_checksums() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.rindra");
+        save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
+        for bad in [
+            json!(null),
+            json!({}),
+            json!({"curve": "unknown"}),
+            json!({"curve": "linear", "ramp_end": 32}),
+            json!({"curve": "hard", "ramp_end": 100}),
+            json!({"curve": {"fixed": 0}}),
+            json!({"curve": {"fixed": 128}}),
+            json!({"curve": {"fixed": 96}, "ramp_end": 64}),
+        ] {
+            rewrite(&path, VERSION, |manifest| {
+                manifest["layers"][0]["response"] = bad.clone();
+            });
+            assert!(load(&path).is_err(), "{bad}");
+        }
     }
 
     #[test]

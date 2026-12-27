@@ -1,5 +1,6 @@
 use super::capture::Request;
 use super::mix::{Mix, Routing, Setup};
+use super::response::Response;
 use crate::audio::stream::Pair;
 use crate::plugins::live::Plugin;
 use rindra_core::{Curve, Transpose, Velocity};
@@ -21,11 +22,30 @@ pub(super) struct Spec {
     pub input: usize,
     pub keys: [u8; 2],
     pub velocity: [u8; 2],
+    pub response: Response,
     pub transpose: Transpose,
 }
 
 pub(super) fn semitones(text: &str) -> Option<i8> {
     text.parse().ok().filter(|n| (-48..=48).contains(n))
+}
+
+fn velocity_curve(name: &str, rest: &mut &[String]) -> Result<Curve, &'static str> {
+    match name {
+        "linear" => Ok(Curve::Linear),
+        "soft" => Ok(Curve::Soft),
+        "hard" => Ok(Curve::Hard),
+        "fixed" => {
+            let level = rest
+                .split_off_first()
+                .ok_or("Use --velocity-curve fixed N.")?;
+            level
+                .parse()
+                .map(Curve::Fixed)
+                .map_err(|_| "Expected a fixed velocity from 1 to 127.")
+        }
+        _ => Err("Choose linear, soft, hard or fixed N for --velocity-curve."),
+    }
 }
 
 impl Spec {
@@ -36,7 +56,7 @@ impl Spec {
     }
 
     pub fn mapping(&self) -> Velocity {
-        Velocity::new(self.velocity[0], self.velocity[1], None, Curve::Linear).unwrap()
+        self.response.prepare(self.velocity)
     }
 
     // The CLI and rack manifest use the same spelling. A fixed zero is
@@ -151,6 +171,7 @@ impl<'a> Options<'a> {
                         input: 0,
                         keys: Spec::ALL_KEYS,
                         velocity: [1, 127],
+                        response: Response::default(),
                         transpose: Transpose::Global,
                     });
                 }
@@ -181,6 +202,15 @@ impl<'a> Options<'a> {
                                 .ok_or("Gain must be −60 to 0 dB.")?
                         }
                         "--layer-transpose" => spec.transpose = Spec::parse_transpose(value)?,
+                        "--velocity-curve" => {
+                            spec.response.curve = velocity_curve(value, &mut rest)?
+                        }
+                        "--velocity-ramp" => {
+                            let end = value
+                                .parse()
+                                .map_err(|_| "Use --velocity-ramp END with a MIDI velocity.")?;
+                            spec.response.ramp_end = Some(end);
+                        }
                         "--keys" | "--velocity" => {
                             let Some((max, tail)) = rest.split_first() else {
                                 return Err(format!("Expected {flag} MIN MAX."));
@@ -224,6 +254,13 @@ impl<'a> Options<'a> {
         } else {
             if !roots.is_empty() {
                 return Err("Use --plugins with --rack.".into());
+            }
+            // The range, curve and entry options may be given in any order.
+            for (index, layer) in layers.iter().enumerate() {
+                layer
+                    .response
+                    .validate(layer.velocity)
+                    .map_err(|err| format!("Instrument {} · {err}", index + 1))?;
             }
             if layers.is_empty() {
                 gains.resize(ids.len(), 0.0);
@@ -306,6 +343,54 @@ mod tests {
     }
 
     #[test]
+    fn curves_apply_after_entry_and_use_the_original_velocity_for_each_range() {
+        let args: Vec<_> =
+            "kb --vst3 a --velocity-curve soft --velocity-ramp 110 --velocity 80 127 \
+            --vst3 b --velocity 80 127 --velocity-curve hard --velocity-ramp 110 \
+            --vst3 c --velocity 80 110 --velocity-curve fixed 40 \
+            --vst3 d --velocity-curve linear --vst3 e"
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+        let options = Options::parse(&args).unwrap();
+        let [a, b, c, d, e] = options.layers.as_slice() else {
+            panic!()
+        };
+        let (soft, hard, fixed) = (a.mapping(), b.mapping(), c.mapping());
+        for (v, expected) in [
+            (0, [None, None, None]),
+            (79, [None, None, None]),
+            (80, [Some(1), Some(1), Some(40)]),
+            // Rounding before the soft curve would give 23 instead of 22.
+            (81, [Some(22), Some(1), Some(40)]),
+            (90, [Some(69), Some(11), Some(40)]),
+            (110, [Some(118), Some(95), Some(40)]),
+            (111, [Some(119), Some(97), None]),
+            (127, [Some(127), Some(127), None]),
+        ] {
+            assert_eq!([soft.map(v), hard.map(v), fixed.map(v)], expected, "{v}");
+        }
+        assert_eq!(d.response, Response::default());
+        assert_eq!(e.response, Response::default());
+    }
+
+    #[test]
+    fn single_velocity_layers_allow_the_full_fixed_output_range() {
+        let args: Vec<_> = "kb --vst3 a --velocity 1 1 --velocity-curve fixed 127 \
+            --vst3 b --velocity-curve fixed 1 --velocity 127 127"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let options = Options::parse(&args).unwrap();
+        let low = options.layers[0].mapping();
+        let high = options.layers[1].mapping();
+        for v in 0..=127 {
+            assert_eq!(low.map(v), (v == 1).then_some(127));
+            assert_eq!(high.map(v), (v == 127).then_some(1));
+        }
+    }
+
+    #[test]
     fn layer_transpose_defaults_to_global_and_accepts_fixed_semitones() {
         let args: Vec<_> = "kb --vst3 a --layer-transpose off --vst3 b --layer-transpose -48 \
             --vst3 c --layer-transpose +48 --vst3 d --layer-transpose 0 \
@@ -379,6 +464,19 @@ mod tests {
             "a --vst3 B.vst3 --gain 6",
             "a --vst3 B.vst3 --velocity 80 32",
             "a --vst3 B.vst3 --velocity 0 127",
+            "a --velocity-curve hard",
+            "a --velocity-ramp 100",
+            "a --vst3 B.vst3 --velocity-curve unknown",
+            "a --vst3 B.vst3 --velocity-curve fixed",
+            "a --vst3 B.vst3 --velocity-curve fixed 0",
+            "a --vst3 B.vst3 --velocity-curve fixed 128",
+            "a --vst3 B.vst3 --velocity-curve fixed 3.5",
+            "a --vst3 B.vst3 --velocity 80 127 --velocity-curve fixed 96 --velocity-ramp 110",
+            "a --vst3 B.vst3 --velocity-ramp 110",
+            "a --vst3 B.vst3 --velocity 80 127 --velocity-ramp bad",
+            "a --vst3 B.vst3 --velocity 80 127 --velocity-ramp 80",
+            "a --vst3 B.vst3 --velocity-ramp 101 --velocity 80 100",
+            "a --vst3 B.vst3 --velocity 127 127 --velocity-ramp 127",
             "a --keys 0 60",
             "a --vst3 B.vst3 --keys 60",
             "a --vst3 B.vst3 --keys 61 60",
