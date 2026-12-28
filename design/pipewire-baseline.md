@@ -4,7 +4,7 @@ On 21 December 2026, Rindra completed 12 short silent runs on the laptop's analo
 
 ## Device and method
 
-- Release build at `3f70ccc`, Rust 1.100.1, CPAL 0.18.2 with the `audio` feature enabled in Rindra.
+- Release build at `f373d38`, Rust 1.100.1, CPAL 0.18.2 with the `audio` feature enabled in Rindra.
 - AMD Ryzen 5 PRO 5650U, performance governor, Debian 13 x86-64, kernel 6.12.121+deb13-amd64.
 - PipeWire 1.4.2, Ryzen HD Audio Controller Analog Stereo, 48,000 Hz stereo f32.
 - One two-second warm-up followed by three two-second trials per setting, in table order. No instruments, effects, MIDI or UI. No system-wide quantum changes.
@@ -28,7 +28,7 @@ Run [the integration test](../scripts/check-pipewire.sh) from the workspace root
 ./scripts/check-pipewire.sh
 ```
 
-The script starts a private PipeWire server with a virtual stereo output and records its monitor. Both checks passed with the script at `e8fb23a`.
+The script starts a private PipeWire server with a virtual stereo output and records its monitor. Both checks passed with the script at `e3a6181`.
 
 1. At 48 kHz the recorded left and right bursts each lasted about 400 ms, peaked at 0.01 full scale and started 750 ms apart. Only the virtual output received the tone.
 2. Removing the selected output during a silent check stopped callbacks. Rindra detected the stall and returned an error. Opening the missing ID again failed even with a spare output available.
@@ -37,7 +37,7 @@ The Windows x64 MSVC target passed `cargo check` with WASAPI enabled. Linking, p
 
 ## MIDI to audio on two virtual keyboards
 
-On 21 December 2026, three short runs of the release player at `cdef242` passed on the same Debian machine. Each used two temporary ALSA sequencer sources, midir 0.11.2, the Rindra engine, two built-in sine instruments and the private PipeWire output at 48 kHz stereo f32. No physical keyboard or speakers participated.
+On 21 December 2026, three short runs of the release player at `aa8d697` passed on the same Debian machine. Each used two temporary ALSA sequencer sources, midir 0.11.2, the Rindra engine, two built-in sine instruments and the private PipeWire output at 48 kHz stereo f32. No physical keyboard or speakers participated.
 
 To repeat with the ALSA sequencer available and the [native build dependencies](build-and-release.md#native-setup-when-needed) installed, run the following from the project root.
 
@@ -56,13 +56,13 @@ The [recording check](../scripts/check-keyboard.py) examines 440 Hz and 880 Hz o
 | 2 | 128 | 914 | 0.026 | 0 | 0 |
 | 3 | 128 | 912 | 0.036 | 0 | 0 |
 
-On 22 December the extended test at `058d455` selected a custom monitor named `phones` and attenuated Main by 20 dB. After the unplug, lowering the monitor send by 20 dB reduced the held A5 to one tenth of its amplitude. Muting the monitor master produced silence. Restoring the send and unmuting brought A5 back before Panic. At 48 kHz and 128 frames, the run recorded 1,250 callbacks, a worst render of 0.082 ms, zero over-budget renders and zero reported xruns.
+On 22 December the extended test at `3a96179` selected a custom monitor named `phones` and attenuated Main by 20 dB. After the unplug, lowering the monitor send by 20 dB reduced the held A5 to one tenth of its amplitude. Muting the monitor master produced silence. Restoring the send and unmuting brought A5 back before Panic. At 48 kHz and 128 frames, the run recorded 1,250 callbacks, a worst render of 0.082 ms, zero over-budget renders and zero reported xruns.
 
 The render measurement includes event collection, routing, synthesis, mixing and output conversion. The test does not measure physical key-to-sound latency, time to detect a device change, or performance with external plugins. A physical keyboard, sustain pedal and Windows 11 run remain pending.
 
 ## Independent stereo pairs
 
-On 22 December 2026, the [release player](../src/audio/play/mod.rs) at `bbdecb6` used two stereo pairs on one four-channel virtual device. Run the [private test](../scripts/check-pipewire.sh) with the same prerequisites as the keyboard test above.
+On 22 December 2026, the [release player](../src/audio/play/mod.rs) at `846c18c` used two stereo pairs on one four-channel virtual device. Run the [private test](../scripts/check-pipewire.sh) with the same prerequisites as the keyboard test above.
 
 ```sh
 cargo build --locked --release --workspace --all-features
@@ -92,7 +92,7 @@ During the per-layer transpose work, two 128-frame runs reported an unexpected p
 
 ## Monitor-only console return
 
-On 28 December 2026 the [performance test](../src/audio/play/capture/performance.rs) at `a880a38` used a virtual four-channel console, a spare source, a MIDI keyboard and a four-channel sink on the same private PipeWire server. It requires `pw-play` in addition to the keyboard test prerequisites. No physical input or output is needed.
+On 28 December 2026 the [performance test](../src/audio/play/capture/performance.rs) at `8fdf495` used a virtual four-channel console, a spare source, a MIDI keyboard and a four-channel sink on the same private PipeWire server. It requires `pw-play` in addition to the keyboard test prerequisites. No physical input or output is needed.
 
 ```sh
 cargo build --locked --release --workspace --all-features

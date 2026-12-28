@@ -1,6 +1,6 @@
 # Live VST3 worker test
 
-**21 December 2026 · Debian 13 x86-64 · player revision `394dd9b`.** Three instances of Nekobi 1.1.0 ran in separate processes. In each of three short runs the first instance kept playing while the second froze and the third exited. Panic silenced the surviving note and a new note played afterward.
+**21 December 2026 · Debian 13 x86-64 · player revision `779c838`.** Three instances of Nekobi 1.1.0 ran in separate processes. In each of three short runs the first instance kept playing while the second froze and the third exited. Panic silenced the surviving note and a new note played afterward.
 
 ## How the player handles a deadline
 
@@ -45,7 +45,7 @@ The host render measurement covers the mixer callback, excluding work in the plu
 
 The updated script saves the three layers after a temporary transpose and starts another player with that rack. The recording covers the two failures described above, then a manual retry of instrument 2. The test keeps C4 held, waits for the replacement to join, checks that it stays quiet until a fresh C5, and checks Panic and the next E4. The [callback](../src/audio/play/recovery.rs) swaps a prepared endpoint after routing the current interval. A second queue carries the retired mapping back to the control thread for cleanup. A deterministic test also checks overlapping attacks and releases on one keyboard across the swap.
 
-Three Debian runs at 48 kHz and 128 frames passed. No device xruns or over-budget host renders were reported. The first run preceded the shutdown cleanup change in `a646eff`. The other two included that change.
+Three Debian runs at 48 kHz and 128 frames passed. No device xruns or over-budget host renders were reported. The first run preceded the shutdown cleanup change in `9ecc3ed`. The other two included that change.
 
 | Run | Playback callbacks | Worst host render (ms) | Late callbacks for survivor / replacement | Longest near-silent run during hold (frames) |
 |---|---:|---:|---|---:|
@@ -55,7 +55,7 @@ Three Debian runs at 48 kHz and 128 frames passed. No device xruns or over-budge
 
 Nekobi and Kars both passed the separate worker state round trip. The Nekobi preset test changed normalized Volume from 0.75 to 0.25, imported the preset, captured its state, removed the preset file and read 0.25 from a fresh instance. The DPF controller discovery and teardown warnings remain. A separate local two-layer check opened a saved rack with Kars missing, saved another copy, restored Kars to the search path and retried it. Both instruments started from the copy saved while Kars was unavailable.
 
-On 22 December the extended test at `058d455` routed instrument 2 to Main only through the `upper` group. While playing Monitor, the test set that send to −18 dB, set the group to −6 dB, unmuted the group and muted Monitor. The rack reopened on Main with the saved routing. The replacement instrument rejoined through the group on a fresh note. At 48 kHz and 128 frames, the recording covered 1,242 playback callbacks with a worst host render of 0.089 ms. There were no reported xruns, over-budget renders, near-silent frames during the hold or late callbacks from the survivor or replacement.
+On 22 December the extended test at `3a96179` routed instrument 2 to Main only through the `upper` group. While playing Monitor, the test set that send to −18 dB, set the group to −6 dB, unmuted the group and muted Monitor. The rack reopened on Main with the saved routing. The replacement instrument rejoined through the group on a fresh note. At 48 kHz and 128 frames, the recording covered 1,242 playback callbacks with a worst host render of 0.089 ms. There were no reported xruns, over-budget renders, near-silent frames during the hold or late callbacks from the survivor or replacement.
 
 A separate local check opened a copy of a schema 1 Nekobi and Kars rack, changed instrument 2's Monitor send to −34 dB and saved a new schema 2 file. Both patches reopened on Main. The patch hashes, instrument identities, input positions, velocity limits and Main levels matched the original. The original file stayed byte-for-byte identical.
 
@@ -63,7 +63,7 @@ Windows x64 passed a Rust target check with the SQLite native build bypassed on 
 
 ## Saved keyboard splits
 
-On 28 December 2026, the [three-worker performance](../src/audio/play/performance.rs) at `9a6420b` saved a schema 3 rack and opened it in a new player. The first keyboard used keys 60–64 at velocities 80–127. B3 (59) at velocity 110 and C4 (60) at velocity 50 should be silent. C4 at velocity 110 should sound until Panic, and E4 (64) should play afterward.
+On 28 December 2026, the [three-worker performance](../src/audio/play/performance.rs) at `b9eb0e8` saved a schema 3 rack and opened it in a new player. The first keyboard used keys 60–64 at velocities 80–127. B3 (59) at velocity 110 and C4 (60) at velocity 50 should be silent. C4 at velocity 110 should sound until Panic, and E4 (64) should play afterward.
 
 On the second keyboard, layer 2 used keys 72–127 and layer 3 used 0–72. C5 (72) played both layers. After the stall, exit and retry, layer 2 had to ignore the held C5 and a new B4 (71). The recording check required a level increase on the next C5.
 
@@ -71,7 +71,7 @@ The [simulated worker test](../src/audio/play/tests.rs) checks the actual MIDI m
 
 ### Timing and diagnostics
 
-The final six runs at `e3dfddd` all passed on Debian at 48 kHz. The check fails for 128 or more consecutive near-silent frames during the hold at either buffer size. The player reported zero over-budget renders, zero output xruns and zero late responses from the surviving and replacement workers in these runs.
+The final six runs at `8d4d25f` all passed on Debian at 48 kHz. The check fails for 128 or more consecutive near-silent frames during the hold at either buffer size. The player reported zero over-budget renders, zero output xruns and zero late responses from the surviving and replacement workers in these runs.
 
 | Frames | Playback callbacks | Worst host render (ms) | Longest near-silent run (frames) |
 |---|---|---|---|
@@ -84,7 +84,7 @@ On failure, `--vst3` keeps available audio and logs under `target/rindra-vst3.*`
 
 ## Per-layer transpose and tuning
 
-On 28 December 2026 the [live test](../src/audio/play/performance.rs) at `e2658df` saved a schema 4 rack during a temporary +12 shift. The new player started at zero. It held C4 on the Global layer, changed live transpose to +5 and played physical C5 on the second keyboard. The two new voices should sound seven and twelve semitones above the held note.
+On 28 December 2026 the [live test](../src/audio/play/performance.rs) at `97ae05f` saved a schema 4 rack during a temporary +12 shift. The new player started at zero. It held C4 on the Global layer, changed live transpose to +5 and played physical C5 on the second keyboard. The two new voices should sound seven and twelve semitones above the held note.
 
 | Layer | Mode | Expected MIDI behavior |
 |---|---|---|
@@ -107,7 +107,7 @@ All four recordings passed the interval and recovery checks. The 44.1 kHz runs a
 
 ## Saved velocity response
 
-On 28 December 2026 the [three-worker performance](../src/audio/play/performance.rs) at `946ed37` saved a schema 5 rack. It checked the restored velocity mappings and opened the file in a new player.
+On 28 December 2026 the [three-worker performance](../src/audio/play/performance.rs) at `0c22baf` saved a schema 5 rack. It checked the restored velocity mappings and opened the file in a new player.
 
 | Layer | Response | Physical strike and expected MIDI velocity |
 |---|---|---|
@@ -128,7 +128,7 @@ The [recording check](../scripts/check-live.py) tests audible entry, intervals, 
 
 ## Shared sustain after retry
 
-On 28 December 2026 the [live test](../src/audio/play/performance.rs) at `0817584` saved and reopened a schema 6 rack. Layer 1 followed its own pedal. Layer 2 played notes from input 2 and took sustain from input 1 with Next press. Layer 3 ignored sustain. Input 1 held the pedal through a stall and replacement of layer 2. The test sent another down value before a fresh attack and Panic.
+On 28 December 2026 the [live test](../src/audio/play/performance.rs) at `ebe197c` saved and reopened a schema 6 rack. Layer 1 followed its own pedal. Layer 2 played notes from input 2 and took sustain from input 1 with Next press. Layer 3 ignored sustain. Input 1 held the pedal through a stall and replacement of layer 2. The test sent another down value before a fresh attack and Panic.
 
 After Panic, the test played the same physical C5 on input 2 three times, each for 150 ms. The [recording check](../scripts/check-live.py) measured sound after releasing the key with input 2's pedal down, then with input 1's pedal down, then on a new strike after lifting input 1's pedal. Only the shared pedal sustained the note. The original sustained sound could continue to decay after pedal-up. The final measurement checks the release of a fresh note.
 

@@ -1,6 +1,6 @@
 # Native VST3 discovery and offline processing
 
-**Debian 13 x86-64 · 21 December 2026 · release build at `bfe979c`.** Rindra scanned all 17 installed Zam 4.2.0 bundles. Two native instruments and 14 of the 17 effects produced a finite signal on each of three trials. The remaining three effects had reproducible issues. No speakers, physical MIDI devices, editor windows, saved sessions or Windows bridges were involved.
+**Debian 13 x86-64 · 21 December 2026 · release build at `adc333c`.** Rindra scanned all 17 installed Zam 4.2.0 bundles. Two native instruments and 14 of the 17 effects produced a finite signal on each of three trials. The remaining three effects had reproducible issues. No speakers, physical MIDI devices, editor windows, saved sessions or Windows bridges were involved.
 
 ## What runs where
 
