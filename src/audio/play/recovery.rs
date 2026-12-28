@@ -200,6 +200,84 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn retry_with_a_shared_pedal_down_respects_entry_before_the_first_fresh_note() {
+        use Message::{NoteOff, NoteOn, Sustain};
+        for entry in ["immediate", "next"] {
+            let args: Vec<_> =
+                format!("stage upper --vst3 organ --input 2 --pedal 1 --pedal-entry {entry}")
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect();
+            let options = Options::parse(&args).unwrap();
+            let (mut pedal, stage) = midi::pipe();
+            let (mut notes, upper) = midi::pipe();
+            let mut player = Player::prepare(
+                48000,
+                vec![stage, upper],
+                Arc::default(),
+                vec![Instrument::plugin(&options.layers[0], None)],
+                8,
+                options.routing.bind(2).unwrap(),
+            )
+            .unwrap();
+            let mut recovery = Recovery::attach(&mut player);
+            let (remote, mut worker) = simulated(8);
+            let now = Instant::now();
+            pedal.capture(now, &[0xb2, 64, 80]);
+            notes.capture(now, &[0x92, 60, 110]);
+            player.block(now, 8).unwrap();
+            recovery
+                .requests
+                .push(Swap {
+                    index: 0,
+                    endpoint: Some(Box::new(remote)),
+                    accepted: false,
+                })
+                .unwrap();
+            player.block(now, 8).unwrap();
+            assert!(recovery.replies.pop().unwrap().accepted);
+
+            // Repeated down cannot engage Next press. The release of the
+            // offline key must not reach the replacement either.
+            pedal.capture(now, &[0xb2, 64, 127]);
+            notes.capture(now, &[0x82, 60, 0]);
+            notes.capture(now, &[0x92, 61, 90]);
+            player.block(now, 8).unwrap();
+            let on = NoteOn {
+                key: 61,
+                velocity: 90,
+            };
+            let (_, received) = worker_block(&mut worker, 3, 0.0);
+            if entry == "immediate" {
+                assert_eq!(received, [Sustain(80), on]);
+            } else {
+                assert_eq!(received, [on]);
+            }
+
+            // Only recipients of the previous press get its lift. A real
+            // up/down edge then engages either policy on the same channel.
+            pedal.capture(now, &[0xb2, 64, 63]);
+            pedal.capture(now, &[0xb2, 64, 64]);
+            notes.capture(now, &[0x92, 61, 0]);
+            player.block(now, 8).unwrap();
+            let off = NoteOff {
+                key: 61,
+                velocity: 0,
+            };
+            let (_, received) = worker_block(&mut worker, 3, 0.0);
+            if entry == "immediate" {
+                assert_eq!(received, [Sustain(63), Sustain(64), off]);
+            } else {
+                assert_eq!(received, [Sustain(64), off]);
+            }
+            pedal.capture(now, &[0xb2, 64, 0]);
+            player.block(now, 8).unwrap();
+            assert_eq!(worker_block(&mut worker, 3, 0.0).1, [Sustain(0)]);
+            assert_eq!(player.engine.held_presses(), 0);
+        }
+    }
+
+    #[test]
     fn rejoin_skips_held_and_queued_attacks_and_keeps_the_other_timeline() {
         let (mut input, reader) = midi::pipe();
         let (live, mut first) = simulated(8);

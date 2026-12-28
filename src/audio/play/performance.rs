@@ -8,6 +8,7 @@ use std::time::Duration;
 #[test]
 #[ignore = "requires scripts/check-pipewire.sh --vst3 and a sustaining test synth"]
 fn private_vst3_performance() {
+    use super::sustain::{Entry, PedalSource, Sustain};
     let binary = std::env::var("RINDRA_TEST_PLAYER").unwrap();
     let vst = std::env::var("RINDRA_TEST_SYNTH").unwrap();
     let frames = std::env::var("RINDRA_TEST_VST3_FRAMES").unwrap();
@@ -39,6 +40,10 @@ fn private_vst3_performance() {
             &vst,
             "--input",
             "2",
+            "--pedal",
+            "1",
+            "--pedal-entry",
+            "next",
             "--keys",
             "72",
             "127",
@@ -53,6 +58,8 @@ fn private_vst3_performance() {
             &vst,
             "--input",
             "2",
+            "--pedal",
+            "off",
             "--keys",
             "0",
             "72",
@@ -119,6 +126,10 @@ fn private_vst3_performance() {
     assert_eq!(layers[1].mapping().map(1), Some(110));
     assert_eq!(layers[2].mapping().map(118), Some(110));
     assert_eq!(layers[1].input, 1);
+    assert_eq!(layers[0].sustain, Sustain::default());
+    assert_eq!(layers[1].sustain.source, PedalSource::Input(0));
+    assert_eq!(layers[1].sustain.entry, Entry::Next);
+    assert_eq!(layers[2].sustain.source, PedalSource::Off);
     use super::mix::Setup;
     let mut expected = super::mix::Mix::stereo([-18.0, -24.0, -24.0]);
     for edit in [
@@ -198,6 +209,7 @@ fn private_vst3_performance() {
     pause(100);
     let start = std::time::Instant::now();
     first.send(&[0x90, 60, 110]).unwrap();
+    first.send(&[0xb0, 64, 127]).unwrap(); // Keep down through worker loss and retry.
     // Hold C4 across a global change. The shared physical C5 should still
     // play G4 on the fixed layer and C5 on the bypassed layer.
     pause(150);
@@ -218,6 +230,7 @@ fn private_vst3_performance() {
     }));
     pause(250);
     second.send(&[0x80, 72, 0]).unwrap();
+    first.send(&[0xb0, 64, 100]).unwrap(); // Repeated down is not a new press.
     // Only layer 3 used to play 71. Retrying layer 2 must not widen its range.
     second.send(&[0x90, 71, 110]).unwrap();
     pause(250);
@@ -235,7 +248,28 @@ fn private_vst3_performance() {
     first.send(&[0x90, 64, 90]).unwrap(); // global +5 plays A4 at velocity 37
     pause(350);
     first.send(&[0x80, 64, 0]).unwrap();
-    pause(250);
+    pause(350);
+    // The recovered layer should ignore its own keyboard's pedal.
+    first.send(&[0xb0, 64, 0]).unwrap();
+    second.send(&[0xb0, 64, 127]).unwrap();
+    second.send(&[0x90, 72, 90]).unwrap();
+    pause(150);
+    second.send(&[0x80, 72, 0]).unwrap();
+    pause(450);
+    second.send(&[0xb0, 64, 0]).unwrap();
+    // Repeat with the shared pedal, then play once more after lifting it.
+    first.send(&[0xb0, 64, 127]).unwrap();
+    pause(75);
+    second.send(&[0x90, 72, 90]).unwrap();
+    pause(150);
+    second.send(&[0x80, 72, 0]).unwrap();
+    pause(450);
+    first.send(&[0xb0, 64, 0]).unwrap();
+    pause(1100);
+    second.send(&[0x90, 72, 90]).unwrap();
+    pause(150);
+    second.send(&[0x80, 72, 0]).unwrap();
+    pause(450);
     writeln!(console, "quit").unwrap();
     for line in lines {
         println!("{}", line.unwrap());

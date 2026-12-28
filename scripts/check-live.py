@@ -99,3 +99,21 @@ for ms, expect_fixed, expect_octave in [
 if spectrum(attack + 720)(440) < 0.004:
     sys.exit("Expected physical E4 to play A4 after live transpose +5 and Panic")
 print(f"PASS saved splits, velocity, per-layer transpose, stall, exit, retry and Panic · longest silence during hold {longest} frames")
+
+
+def pedal_peak(begin, end):
+    samples = section(attack + begin, attack + end)
+    if len(samples) < (end - begin) * rate // 1000:
+        sys.exit("Short pedal recording")
+    return max(map(abs, samples))
+
+
+# Three C5 strikes on input 2, each held for 150 ms. Leave margins
+# for scheduling jitter. Nekobi can decay slowly after the shared lift.
+strikes = [pedal_peak(t + 40, t + 120) for t in (1350, 2025, 3725)]
+own = pedal_peak(1660, 1880)
+shared = pedal_peak(2330, 2540)
+after_lift = pedal_peak(3990, 4190)
+if min(strikes) < 0.001 or own > 1e-5 or shared < 0.001 or after_lift > 1e-5:
+    sys.exit(f"Unexpected pedal response · attacks {strikes}, release peaks {own}, {shared}, {after_lift}")
+print(f"PASS shared pedal after retry · release peaks with own {own:.5f}, shared {shared:.5f}, fresh note after lift {after_lift:.5f}")

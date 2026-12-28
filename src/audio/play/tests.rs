@@ -250,7 +250,7 @@ pub(super) fn worker_block(
 
 struct SimulatedRack {
     player: Player,
-    input: midi::Writer,
+    inputs: Vec<midi::Writer>,
     workers: Vec<rindra_transport::Worker>,
 }
 
@@ -258,7 +258,7 @@ impl SimulatedRack {
     fn new(setup: &str) -> Self {
         let args: Vec<_> = setup.split_whitespace().map(String::from).collect();
         let options = options::Options::parse(&args).unwrap();
-        let (input, reader) = midi::pipe();
+        let (inputs, readers) = options.ids.iter().map(|_| midi::pipe()).unzip();
         let (instruments, workers): (Vec<_>, Vec<_>) = options
             .layers
             .iter()
@@ -269,7 +269,7 @@ impl SimulatedRack {
             .unzip();
         let player = Player::prepare(
             48000,
-            vec![reader],
+            readers,
             Arc::default(),
             instruments,
             8,
@@ -278,29 +278,114 @@ impl SimulatedRack {
         .unwrap();
         Self {
             player,
-            input,
+            inputs,
             workers,
         }
     }
 
     fn block<const N: usize>(&mut self, shift: i8, midi: &[[u8; 3]], expected: [&[Message]; N]) {
         let now = Instant::now();
-        let Self {
-            player,
-            input,
-            workers,
-        } = self;
-        player.controls.transpose.store(shift, Ordering::Release);
+        self.player
+            .controls
+            .transpose
+            .store(shift, Ordering::Release);
         for bytes in midi {
-            input.capture(now, bytes);
+            self.inputs[0].capture(now, bytes);
         }
-        player.block(now, 8).unwrap();
-        assert_eq!(workers.len(), expected.len());
-        for (index, (worker, messages)) in workers.iter_mut().zip(expected).enumerate() {
-            let (_, received) = worker_block(worker, 16, 0.0);
+        self.check(16, expected);
+    }
+
+    fn check<const N: usize>(&mut self, channel: u8, expected: [&[Message]; N]) {
+        self.player.block(Instant::now(), 8).unwrap();
+        assert_eq!(self.workers.len(), expected.len());
+        for (index, (worker, messages)) in self.workers.iter_mut().zip(expected).enumerate() {
+            let (_, received) = worker_block(worker, channel, 0.0);
             assert_eq!(received, messages, "layer {}", index + 1);
         }
     }
+}
+
+#[test]
+fn shared_pedal_follows_its_controller_and_channel_without_moving_notes() {
+    use Message::{NoteOff, NoteOn, Sustain};
+
+    let mut rack = SimulatedRack::new(
+        "stage upper --vst3 piano --vst3 organ --input 2 --pedal 1 \
+         --vst3 bass --input 2 --pedal off --vst3 strings --input 2",
+    );
+    let now = Instant::now();
+    rack.inputs[0].capture(now, &[0xbf, 64, 64]);
+    rack.inputs[1].capture(now, &[0x9f, 60, 85]);
+    let on = NoteOn {
+        key: 60,
+        velocity: 85,
+    };
+    rack.check(16, [&[Sustain(64)], &[Sustain(64), on], &[on], &[on]]);
+
+    // Channel 1 can go down and up while 16 stays held. Only strings
+    // listen to the second keyboard's pedal.
+    rack.inputs[0].capture(now, &[0xb0, 64, 70]);
+    rack.inputs[1].capture(now, &[0xb0, 64, 99]);
+    rack.inputs[0].capture(now, &[0xb0, 64, 63]);
+    let edges: &[Message] = &[Sustain(70), Sustain(63)];
+    rack.check(1, [edges, edges, &[], &[Sustain(99)]]);
+
+    // Key release is immediate even under sustain. Losing the stage
+    // keyboard lifts its shared pedal but leaves the upper key held.
+    rack.inputs[1].capture(now, &[0x9f, 60, 0]);
+    rack.inputs[1].capture(now, &[0x9f, 60, 85]);
+    let repeat: &[Message] = &[
+        NoteOff {
+            key: 60,
+            velocity: 0,
+        },
+        on,
+    ];
+    rack.check(16, [&[], repeat, repeat, repeat]);
+    rack.player.keyboards[0].reader.stop();
+    rack.player.block(Instant::now(), 8).unwrap();
+    assert!(rack.player.instruments[0].ticket.is_none());
+    assert_eq!(worker_block(&mut rack.workers[1], 16, 0.0).1, [Sustain(0)]);
+    for worker in &mut rack.workers[2..] {
+        assert!(worker_block(worker, 16, 0.0).1.is_empty());
+    }
+    assert_eq!(rack.player.engine.held_presses(), 1);
+    rack.inputs[1].capture(now, &[0x8f, 60, 50]);
+    rack.player.block(Instant::now(), 8).unwrap();
+    for worker in &mut rack.workers[1..] {
+        assert_eq!(
+            worker_block(worker, 16, 0.0).1,
+            [NoteOff {
+                key: 60,
+                velocity: 50
+            }]
+        );
+    }
+    rack.inputs[1].capture(now, &[0xb0, 64, 0]);
+    rack.player.block(Instant::now(), 8).unwrap();
+    assert_eq!(worker_block(&mut rack.workers[3], 1, 0.0).1, [Sustain(0)]);
+    assert_eq!(rack.player.engine.held_presses(), 0);
+}
+
+#[test]
+fn pedal_only_controller_can_disconnect_without_disabling_an_instrument() {
+    let mut rack = SimulatedRack::new("keys foot --vst3 piano --pedal 2");
+    let now = Instant::now();
+    rack.inputs[1].capture(now, &[0x90, 60, 80]);
+    rack.inputs[1].capture(now, &[0x80, 60, 0]);
+    rack.inputs[1].capture(now, &[0xb0, 64, 100]);
+    rack.check(1, [&[Message::Sustain(100)]]);
+    rack.player.keyboards[1].reader.stop();
+    rack.check(1, [&[Message::Sustain(0)]]);
+    rack.inputs[0].capture(now, &[0xb0, 64, 127]);
+    rack.inputs[0].capture(now, &[0x90, 60, 80]);
+    rack.check(
+        1,
+        [&[Message::NoteOn {
+            key: 60,
+            velocity: 80,
+        }]],
+    );
 }
 
 #[test]
