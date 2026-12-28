@@ -5,6 +5,7 @@ mod options;
 mod rack;
 mod recovery;
 mod response;
+mod sustain;
 mod synth;
 
 use super::stream::{self, Render};
@@ -127,14 +128,15 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                 }
             };
             println!(
-                "  Input {} · keys {}–{} · velocity {}–{} · {} · transpose {}",
+                "  Input {} · keys {}–{} · velocity {}–{} · {} · transpose {} · pedal {}",
                 spec.input + 1,
                 spec.keys[0],
                 spec.keys[1],
                 spec.velocity[0],
                 spec.velocity[1],
                 spec.response,
-                spec.transpose_setting()
+                spec.transpose_setting(),
+                spec.sustain
             );
             layers.push(Instrument::plugin(spec, remote));
         }
@@ -238,6 +240,7 @@ struct Instrument {
     keys: [u8; 2],
     velocity: Velocity,
     transpose: Transpose,
+    sustain: sustain::Sustain,
     samples: Vec<[f32; 2]>,
     ticket: Option<Ticket>,
 }
@@ -247,6 +250,7 @@ impl Instrument {
         Self {
             keys: spec.keys,
             transpose: spec.transpose,
+            sustain: spec.sustain,
             ..Self::new(spec.input, Sound::Plugin(remote), spec.mapping())
         }
     }
@@ -258,6 +262,7 @@ impl Instrument {
             keys: options::Spec::ALL_KEYS,
             velocity,
             transpose: Transpose::Global,
+            sustain: sustain::Sustain::default(),
             samples: vec![[0.0; 2]; MAX_FRAMES],
             ticket: None,
         }
@@ -327,6 +332,7 @@ impl Player {
                 layer.keys = instrument.keys[0]..=instrument.keys[1];
                 layer.velocity = instrument.velocity.clone();
                 layer.transpose = instrument.transpose;
+                layer.pedal = instrument.sustain.route(layer.source);
                 layers.push(layer);
             }
         }
@@ -439,12 +445,16 @@ impl Player {
         }
         self.collect(now, frames);
         self.engine.process(frames as u32, &self.events)?;
-        for (index, instrument) in self.instruments.iter_mut().enumerate() {
-            let keyboard = &self.keyboards[instrument.input];
-            let connected = self.engine.is_connected(keyboard.connection);
-            if !connected {
+        // An input may supply only a pedal, with no instrument of its own.
+        for keyboard in &self.keyboards {
+            if !self.engine.is_connected(keyboard.connection) {
                 keyboard.reader.stop();
             }
+        }
+        for (index, instrument) in self.instruments.iter_mut().enumerate() {
+            let connected = self
+                .engine
+                .is_connected(self.keyboards[instrument.input].connection);
             let ticket = self.engine.ticket(index);
             let samples = &mut instrument.samples[..frames];
             let events = self.engine.events(index);

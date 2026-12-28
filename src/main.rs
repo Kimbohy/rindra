@@ -34,6 +34,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      Per layer · --velocity-curve linear|soft|hard|fixed N (default linear, fixed N from 1 to 127)");
                 println!("      Gradual entry · --velocity-ramp END (1 < MIN < END ≤ MAX, except fixed)");
                 println!("      Per layer · --layer-transpose global|off|N (default global, fixed N from −48 to 48)");
+                println!("      Sustain · --pedal own|off|N (default own, N selects another input on the same channel)");
+                println!("      On entry · --pedal-entry immediate|next (default immediate, next waits for a fresh press)");
                 println!("      Live · transpose N temporarily shifts layers that follow global transpose.");
             }
             #[cfg(feature = "midi")]

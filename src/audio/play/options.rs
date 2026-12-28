@@ -1,6 +1,7 @@
 use super::capture::Request;
 use super::mix::{Mix, Routing, Setup};
 use super::response::Response;
+use super::sustain::{Entry, PedalSource, Sustain};
 use crate::audio::stream::Pair;
 use crate::plugins::live::Plugin;
 use rindra_core::{Curve, Transpose, Velocity};
@@ -24,6 +25,7 @@ pub(super) struct Spec {
     pub velocity: [u8; 2],
     pub response: Response,
     pub transpose: Transpose,
+    pub sustain: Sustain,
 }
 
 pub(super) fn semitones(text: &str) -> Option<i8> {
@@ -50,6 +52,25 @@ fn velocity_curve(name: &str, rest: &mut &[String]) -> Result<Curve, &'static st
 
 impl Spec {
     pub const ALL_KEYS: [u8; 2] = [0, 127];
+
+    // A controller used only for CC64 still occupies a position on reopen.
+    pub fn input_count(layers: &[Self]) -> Result<usize, &'static str> {
+        let mut used = [false; crate::midi::MAX_INPUTS];
+        for layer in layers {
+            let pedal = layer.sustain.input(layer.input);
+            if pedal.is_none() && layer.sustain.entry == Entry::Next {
+                return Err("Cannot wait for a pedal press when the pedal is off.");
+            }
+            for input in [Some(layer.input), pedal].into_iter().flatten() {
+                *used.get_mut(input).ok_or("MIDI input is out of range.")? = true;
+            }
+        }
+        let count = used.iter().filter(|&&assigned| assigned).count();
+        if used[..count].contains(&false) {
+            return Err("Assign each MIDI input to notes or a pedal without gaps.");
+        }
+        Ok(count)
+    }
 
     pub fn valid_range([min, max]: [u8; 2], floor: u8) -> bool {
         min >= floor && min <= max && max <= 127
@@ -97,6 +118,13 @@ impl<'a> Options<'a> {
                 "Choose distinct MIDI IDs from rindra inputs before the first option.".into(),
             );
         }
+        let position = |text: &str| {
+            text.parse::<usize>()
+                .ok()
+                .filter(|n| (1..=ids.len()).contains(n))
+                .map(|n| n - 1)
+                .ok_or("Choose a listed MIDI input position starting at 1.")
+        };
         let mut rack = None;
         let mut roots = vec![];
         let mut frames = None;
@@ -173,6 +201,7 @@ impl<'a> Options<'a> {
                         velocity: [1, 127],
                         response: Response::default(),
                         transpose: Transpose::Global,
+                        sustain: Sustain::default(),
                     });
                 }
                 _ => {
@@ -186,13 +215,24 @@ impl<'a> Options<'a> {
                         "--preset" if spec.plugin.preset.is_none() => {
                             spec.plugin.preset = Some(value.into())
                         }
-                        "--input" => {
-                            spec.input = value
-                                .parse::<usize>()
-                                .ok()
-                                .filter(|n| (1..=ids.len()).contains(n))
-                                .ok_or("Choose the input position starting at 1.")?
-                                - 1
+                        "--input" => spec.input = position(value)?,
+                        "--pedal" => {
+                            spec.sustain.source = match value.as_str() {
+                                "own" => PedalSource::Own,
+                                "off" => PedalSource::Off,
+                                _ => PedalSource::Input(position(value)?),
+                            }
+                        }
+                        "--pedal-entry" => {
+                            spec.sustain.entry = match value.as_str() {
+                                "immediate" => Entry::Immediate,
+                                "next" => Entry::Next,
+                                _ => {
+                                    return Err(
+                                        "Choose immediate or next for --pedal-entry.".into()
+                                    );
+                                }
+                            }
                         }
                         "--gain" => {
                             *gains.last_mut().unwrap() = value
@@ -245,12 +285,6 @@ impl<'a> Options<'a> {
         if let Some(path) = rack {
             (layers, mix) = super::rack::load(&path)
                 .map_err(|e| format!("Cannot open {} · {e}", path.display()))?;
-            let count = layers.iter().map(|s| s.input).max().unwrap() + 1;
-            if ids.len() != count {
-                return Err(format!(
-                    "This rack requires {count} distinct MIDI inputs in order."
-                ));
-            }
         } else {
             if !roots.is_empty() {
                 return Err("Use --plugins with --rack.".into());
@@ -268,8 +302,11 @@ impl<'a> Options<'a> {
             mix = Mix::stereo(gains);
         }
         if !layers.is_empty() {
-            if (0..ids.len()).any(|i| !layers.iter().any(|s| s.input == i)) {
-                return Err("Assign each listed keyboard to a layer with --input N.".into());
+            let count = Spec::input_count(&layers)?;
+            if ids.len() != count {
+                return Err(format!(
+                    "This rack requires {count} distinct MIDI inputs in order. Assign each with --input or --pedal when creating a rack."
+                ));
             }
             frames.get_or_insert(128);
         }
@@ -340,6 +377,38 @@ mod tests {
         assert_eq!(piano.mapping().map(49), None);
         assert_eq!(piano.mapping().map(50), Some(50));
         assert_eq!(bass.mapping().map(49), Some(49));
+    }
+
+    #[test]
+    fn pedal_selection_follows_the_note_channel_and_final_input_assignment() {
+        use rindra_core::{Pedal, Source};
+
+        let args: Vec<_> = "a b c --vst3 piano --input 2 \
+            --vst3 organ --pedal-entry next --pedal 1 --input 2 \
+            --vst3 pad --pedal 3 --pedal-entry immediate \
+            --vst3 bass --pedal off --vst3 strings --pedal own --input 2"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let options = Options::parse(&args).unwrap();
+        for channel in 1..=16 {
+            let source = |input| Source { input, channel };
+            let routes = options
+                .layers
+                .iter()
+                .map(|spec| spec.sustain.route(source(spec.input)))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                routes,
+                [
+                    Pedal::Immediate(source(1)),
+                    Pedal::NextPress(source(0)),
+                    Pedal::Immediate(source(2)),
+                    Pedal::Ignore,
+                    Pedal::Immediate(source(1)),
+                ]
+            );
+        }
     }
 
     #[test]
@@ -460,6 +529,15 @@ mod tests {
             "a --frames 0",
             "a b --vst3 A.vst3",
             "a --vst3 B.vst3 --input 2",
+            "a --pedal off",
+            "a --pedal-entry next",
+            "a --vst3 B.vst3 --pedal 0",
+            "a --vst3 B.vst3 --pedal 2",
+            "a --vst3 B.vst3 --pedal unknown",
+            "a b c --vst3 B.vst3 --pedal 3",
+            "a --vst3 B.vst3 --pedal-entry bad",
+            "a --vst3 B.vst3 --pedal off --pedal-entry next",
+            "a --vst3 B.vst3 --pedal-entry next --pedal off",
             "a --vst3 B.vst3 --gain NaN",
             "a --vst3 B.vst3 --gain 6",
             "a --vst3 B.vst3 --velocity 80 32",

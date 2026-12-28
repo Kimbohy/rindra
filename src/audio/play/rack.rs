@@ -1,6 +1,6 @@
 //! Immutable rack snapshots. No hardware identifiers, paths or live MIDI.
 //! A saved document cannot direct the host to load a particular executable.
-use super::{mix::Mix, options::Spec, response::Response};
+use super::{mix::Mix, options::Spec, response::Response, sustain::Sustain};
 use crate::plugins::live::{Plugin, Snapshot};
 use rindra_core::Transpose;
 use rindra_protocol::{Class, MAX_STATE, valid_id};
@@ -13,7 +13,7 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
-const VERSION: i32 = 5;
+const VERSION: i32 = 6;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -31,6 +31,8 @@ struct Layer {
     response: Option<Response>,
     // Schema 4 stores the layer's mode, never the live global shift.
     transpose: Option<String>,
+    // Save the route only. A physical pedal may be down during capture.
+    sustain: Option<Sustain>,
     class: Class,
     captured_at: u64,
     state: [u8; 32],
@@ -87,6 +89,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
             velocity: spec.velocity,
             response: Some(spec.response),
             transpose: Some(spec.transpose_setting()),
+            sustain: Some(spec.sustain),
             class: snap.class.clone(),
             captured_at: snap.captured_at,
             state,
@@ -117,6 +120,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
                 || a.velocity != b.velocity
                 || a.response != b.response
                 || a.transpose != b.transpose
+                || a.sustain != b.sustain
                 || a.plugin.snapshot != b.plugin.snapshot
         })
     {
@@ -175,9 +179,8 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             (4..=VERSION, Some(value)) => Spec::parse_transpose(value)?,
             _ => return Err("Layer transpose does not match the rack schema.".into()),
         };
-        if !valid_id(&layer.class.id) || layer.input >= 16 || !Spec::valid_range(layer.velocity, 1)
-        {
-            return Err("Invalid plugin identity, input or velocity range.".into());
+        if !valid_id(&layer.class.id) || !Spec::valid_range(layer.velocity, 1) {
+            return Err("Invalid plugin identity or velocity range.".into());
         }
         let response = match (version, layer.response) {
             (1..=4, None) => Response::default(),
@@ -185,6 +188,11 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             _ => return Err("Velocity response does not match the rack schema.".into()),
         };
         response.validate(layer.velocity)?;
+        let sustain = match (version, layer.sustain) {
+            (1..=5, None) => Sustain::default(),
+            (6..=VERSION, Some(sustain)) => sustain,
+            _ => return Err("Pedal settings do not match the rack schema.".into()),
+        };
         let bytes = match states.entry(layer.state) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -207,6 +215,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             velocity: layer.velocity,
             response,
             transpose,
+            sustain,
             plugin: Plugin {
                 snapshot: Some(Snapshot {
                     class: layer.class,
@@ -217,10 +226,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             },
         });
     }
-    let count = specs.iter().map(|s| s.input).max().unwrap() + 1;
-    if (0..count).any(|i| !specs.iter().any(|s| s.input == i)) {
-        return Err("Rack keyboard assignments are incomplete.".into());
-    }
+    Spec::input_count(&specs)?;
     Ok((specs, mix))
 }
 
@@ -258,7 +264,10 @@ impl Drop for Writer {
 
 #[cfg(test)]
 mod tests {
-    use super::super::options::Options;
+    use super::super::{
+        options::Options,
+        sustain::{Entry, PedalSource},
+    };
     use super::*;
     use rindra_core::Curve;
 
@@ -272,6 +281,7 @@ mod tests {
                 ramp_end: Some(64),
             },
             transpose: Transpose::Custom(-12),
+            sustain: Sustain::default(),
             plugin: Plugin {
                 path: "private/path.vst3".into(),
                 preset: Some("private/file.vstpreset".into()),
@@ -305,6 +315,10 @@ mod tests {
                 ramp_end: None,
             },
             transpose: Transpose::Off,
+            sustain: Sustain {
+                source: PedalSource::Input(0),
+                entry: Entry::Next,
+            },
             ..first.clone()
         };
         save(&path, &[first.clone(), second], &Mix::stereo([-9.5, -21.0])).unwrap();
@@ -336,6 +350,9 @@ mod tests {
         assert_eq!(restored[0].plugin.snapshot, first.plugin.snapshot);
         assert_eq!(restored[1].plugin.snapshot, first.plugin.snapshot);
         assert_eq!(restored[1].input, 1);
+        assert_eq!(restored[0].sustain, Sustain::default());
+        assert_eq!(restored[1].sustain.source, PedalSource::Input(0));
+        assert_eq!(restored[1].sustain.entry, Entry::Next);
         assert_eq!(restored[0].keys, [0, 59]);
         assert_eq!(restored[1].keys, [60, 127]);
         assert_eq!(restored[0].transpose, Transpose::Custom(-12));
@@ -376,7 +393,8 @@ mod tests {
             "PRAGMA user_version=2",
             "PRAGMA user_version=3",
             "PRAGMA user_version=4",
-            "PRAGMA user_version=6",
+            "PRAGMA user_version=5",
+            "PRAGMA user_version=7",
             "PRAGMA application_id=0",
         ] {
             save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
@@ -442,6 +460,7 @@ mod tests {
                 fields.remove("keys");
                 fields.remove("transpose");
                 fields.remove("response");
+                fields.remove("sustain");
             }
             manifest["layers"][0]["gain_db"] = (-13.25).into();
             manifest["layers"][1]["gain_db"] = (-60.0).into();
@@ -515,6 +534,7 @@ mod tests {
             let fields = manifest["layers"][0].as_object_mut().unwrap();
             fields.remove("transpose");
             fields.remove("response");
+            fields.remove("sustain");
         });
         let (layers, restored) = load(&path).unwrap();
         assert_eq!(restored, mix);
@@ -536,6 +556,7 @@ mod tests {
             let fields = manifest["layers"][0].as_object_mut().unwrap();
             fields.remove("transpose");
             fields.remove("response");
+            fields.remove("sustain");
         });
         let original = std::fs::read(&path).unwrap();
         let (layers, mix) = load(&path).unwrap();
@@ -562,7 +583,12 @@ mod tests {
                 .remove("response");
         });
         assert!(load(&path).is_err());
-        rewrite(&path, 4, |_| {});
+        rewrite(&path, 4, |manifest| {
+            manifest["layers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("sustain");
+        });
         let original = std::fs::read(&path).unwrap();
         let (layers, mix) = load(&path).unwrap();
         assert_eq!(layers[0].response, Response::default());
@@ -575,6 +601,65 @@ mod tests {
             assert_eq!(mapping.map(v), (32..=99).contains(&v).then_some(v));
         }
         assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn schema_five_follows_its_own_input_immediately_and_preserves_velocity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("response.rindra");
+        let copy = dir.path().join("copy.rindra");
+        save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
+        rewrite(&path, VERSION, |manifest| {
+            manifest["layers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("sustain");
+        });
+        assert!(load(&path).is_err());
+        rewrite(&path, 5, |_| {});
+        let original = std::fs::read(&path).unwrap();
+        let (layers, mix) = load(&path).unwrap();
+        assert_eq!(layers[0].sustain, Sustain::default());
+        save(&copy, &layers, &mix).unwrap();
+        let (restored, _) = load(&copy).unwrap();
+        assert_eq!(restored[0].sustain, Sustain::default());
+        assert_eq!(restored[0].response, fixture().response);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn dedicated_pedal_input_is_required_on_reopen_and_invalid_routes_are_rejected() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pedal.rindra");
+        let mut layer = fixture();
+        layer.sustain.source = PedalSource::Input(1);
+        save(&path, &[layer], &Mix::stereo([-9.5])).unwrap();
+        let mut args = vec![
+            "keys".into(),
+            "--rack".into(),
+            path.to_str().unwrap().into(),
+        ];
+        assert!(Options::parse(&args).is_err());
+        args.insert(1, "foot".into());
+        let rack = Options::parse(&args).unwrap();
+        assert_eq!(rack.layers[0].sustain.source, PedalSource::Input(1));
+        for bad in [
+            json!(null),
+            json!({}),
+            json!({"source": "own"}),
+            json!({"source": "unknown", "entry": "immediate"}),
+            json!({"source": "own", "entry": "later"}),
+            json!({"source": "off", "entry": "next"}),
+            json!({"source": {"input": 2}, "entry": "next"}),
+            json!({"source": {"input": usize::MAX}, "entry": "next"}),
+            json!({"source": "own", "entry": "immediate", "down": true}),
+        ] {
+            rewrite(&path, VERSION, |manifest| {
+                manifest["layers"][0]["sustain"] = bad.clone();
+            });
+            assert!(load(&path).is_err(), "{bad}");
+        }
     }
 
     #[test]
