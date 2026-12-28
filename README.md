@@ -59,7 +59,9 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 
 | Layer option | Meaning | Default |
 |---|---|---|
-| `--input N` | Number the input IDs in command order starting at 1. Assign every listed keyboard to at least one layer. | 1 |
+| `--input N` | Select a note input by position in the command, starting at 1. Use every listed input for notes or sustain. | 1 |
+| `--pedal SOURCE` | Follow the layer's `own` input, select input N or choose `off` to ignore sustain | `own` |
+| `--pedal-entry MODE` | On retry, follow a held pedal (`immediate`) or wait for a new press (`next`) | `immediate` |
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
 | `--preset FILE.vstpreset` | Import a matching VST3 preset before playback. | Plugin default |
 | `--gain DB` | Initial Main and Monitor sends, from −60 to 0 dB | −18 dB |
@@ -112,6 +114,21 @@ Type `transpose 2` while playing. The next middle C (60) sends D4 (62) to piano,
 Rindra checks physical keys and velocity before applying each shift. A pitch outside MIDI 0–127 skips only that layer. Held notes release at their original pitches. Saved modes survive reopening and worker retry. The live global shift resets on reopen.
 
 Check the instrument’s tuning before performing. In our [Nekobi tests](design/live-vst3.md#per-layer-transpose-and-tuning), the initial note played sharp at 48 kHz and in tune at 44.1 kHz.
+
+### Share a sustain pedal
+
+To play piano on one keyboard and organ on another with a single sustain pedal, select the piano input for the organ's pedal. In this example the bass ignores both pedals.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'STAGE_ID' 'UPPER_ID' \
+  --vst3 '/path/to/Piano.vst3' --input 1 \
+  --vst3 '/path/to/Organ.vst3' --input 2 --pedal 1 --pedal-entry next \
+  --vst3 '/path/to/Bass.vst3' --input 2 --keys 0 47 --pedal off
+```
+
+The organ gets notes from Upper and sustain (CC64) from Stage on the matching MIDI channel. A pedal on Stage channel 1 affects Upper channel 1 only. A separate MIDI pedal controller can occupy an input position of its own. Check the plugin's sustain mapping and test the sound before a performance.
+
+If a worker rejoins while its pedal is down, `immediate` sends the held state before the first new note. With `next`, lift the pedal and press it again. Neither mode replays old notes. Losing the pedal input releases its sustain on the other keyboard and leaves physically held keys there playing. See the [recovery checks](design/live-vst3.md#shared-sustain-after-retry).
 
 ### Mix instruments and monitors
 
@@ -186,9 +203,9 @@ To reopen it, provide the local output and the same number of MIDI inputs in the
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position, key and velocity ranges, velocity response and layer transpose mode, plus all buses, sends, levels and mutes accepted before the save command. Saving writes a new schema 5 file and leaves the original intact.
+The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal source and pedal entry mode, plus all buses, sends, levels and mutes accepted before the save command. Saving writes a new schema 6 file and leaves the original intact.
 
-Racks from schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
+Racks from schemas 1–5 follow each layer's own pedal immediately. Schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
 
 Live transpose resets on open. Device IDs, buffer size, plugin locations, output assignments and the console input selection stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
 

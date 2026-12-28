@@ -27,7 +27,7 @@ RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 
 The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with Kars 1.1.0. It varies block lengths, sends notes, CC64 and releases, resets the generation, verifies silence and plays a fresh note. Both DPF plugins logged an assertion for controller number 130 during mapping discovery. The adapter queries this number for program changes. Neither worker exited during these tests. The checks do not establish that the instruments respond musically to sustain.
 
-The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
+The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
 
 ## Original recorded results
 
@@ -125,3 +125,18 @@ The [recording check](../scripts/check-live.py) tests audible entry, intervals, 
 | 44,100 | 256 | 261 | 0.105 | 0 / 0 |
 | 48,000 | 128 | 285 | 0.078 | 1 / 0 |
 | 48,000 | 256 | 285 | 0.170 | 0 / 0 |
+
+## Shared sustain after retry
+
+On 28 December 2026 the [live test](../src/audio/play/performance.rs) at `0817584` saved and reopened a schema 6 rack. Layer 1 followed its own pedal. Layer 2 played notes from input 2 and took sustain from input 1 with Next press. Layer 3 ignored sustain. Input 1 held the pedal through a stall and replacement of layer 2. The test sent another down value before a fresh attack and Panic.
+
+After Panic, the test played the same physical C5 on input 2 three times, each for 150 ms. The [recording check](../scripts/check-live.py) measured sound after releasing the key with input 2's pedal down, then with input 1's pedal down, then on a new strike after lifting input 1's pedal. Only the shared pedal sustained the note. The original sustained sound could continue to decay after pedal-up. The final measurement checks the release of a fresh note.
+
+| Rate (Hz) | Frames | Own pedal peak | Shared pedal peak | Fresh note after lift, release peak | Worst render (ms) |
+|---:|---:|---:|---:|---:|---:|
+| 44,100 | 128 | 0 | 0.00366 | 0 | 0.091 |
+| 44,100 | 256 | 0 | 0.00366 | 0 | 0.195 |
+| 48,000 | 128 | 0 | 0.00362 | 0 | 0.073 |
+| 48,000 | 256 | 0 | 0.00362 | 0 | 0.114 |
+
+All four private PipeWire runs passed with zero reported output xruns and zero late callbacks on the survivor and replacement. The [48 kHz tuning warning](#per-layer-transpose-and-tuning) remains. The [simulated recovery test](../src/audio/play/recovery.rs) checks the exact CC64 sequence for Immediate and Next press, including values 63 and 64. The [routing tests](../src/audio/play/tests.rs) cover separate channels, ignored pedals and disconnecting a shared pedal while a key on another input remains down. Real keyboards and other patches still need testing.
