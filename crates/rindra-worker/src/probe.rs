@@ -1,8 +1,9 @@
 //! A finite processing check on the plugin's default sound. No audio device,
 //! project data, editor windows or real-time thread are involved.
-use rindra_protocol::{FRAMES, RATE, Report, Stimulus, valid_id};
+use crate::plugin;
+use rindra_protocol::{FRAMES, RATE, Report, Stimulus};
 use std::path::Path;
-use vst3_host::{AudioBusConfig, BusDirection, MidiChannel, MidiController, MidiEvent, Vst3Host};
+use vst3_host::{AudioBusConfig, BusDirection, MidiChannel, MidiController, MidiEvent};
 
 const CHANNEL: MidiChannel = MidiChannel::Ch1;
 const PEDAL: MidiController = MidiController::Midi1(64);
@@ -19,18 +20,8 @@ pub(crate) fn channel_count(buses: &[AudioBusConfig]) -> Result<u32, &'static st
 }
 
 pub fn render(path: &Path, id: &str) -> Result<Report, Box<dyn std::error::Error>> {
-    if !valid_id(id) {
-        return Err("Invalid VST3 class ID.".into());
-    }
-    let mut host = Vst3Host::builder()
-        .sample_rate(f64::from(RATE))
-        .block_size(FRAMES)
-        .build()?;
-    let mut plugin = host.load_plugin_class(path, id)?;
+    let mut plugin = plugin::load(path, id, RATE, FRAMES)?;
     let info = plugin.info();
-    if !info.uid.eq_ignore_ascii_case(id) {
-        return Err("The loaded class differs from the selected ID.".into());
-    }
     let midi = info.has_midi_input;
     let instrument = info
         .category

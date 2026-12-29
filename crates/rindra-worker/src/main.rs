@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod live;
+mod plugin;
 mod probe;
 
 use rindra_protocol::{self as wire, Class, Reply, Request};

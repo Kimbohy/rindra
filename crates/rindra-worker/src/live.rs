@@ -1,5 +1,6 @@
 //! The plugin stays on the worker's main thread. A separate pipe reader
 //! observes shutdown even if the application closes without sending a command.
+use crate::plugin;
 use rindra_core::{Message, Output};
 use rindra_protocol::{self as wire, Capture, Patch, Reply};
 use rindra_transport::{MAX_FRAMES, Worker};
@@ -9,9 +10,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use vst3_host::{
-    BusAudioBuffers, BusDirection, MidiChannel, MidiController, MidiEvent, Plugin, Vst3Host,
-};
+use vst3_host::{BusAudioBuffers, BusDirection, MidiChannel, MidiController, MidiEvent, Plugin};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const PEDAL: MidiController = MidiController::Midi1(64);
@@ -33,20 +32,12 @@ impl Instrument {
         patch: &Patch,
         state: Option<&[u8]>,
     ) -> Result<Self> {
-        if !wire::valid_id(id)
-            || !(8000..=384000).contains(&rate)
-            || !(1..=MAX_FRAMES).contains(&(frames as usize))
-        {
+        if !(8000..=384000).contains(&rate) || !(1..=MAX_FRAMES).contains(&(frames as usize)) {
             return Err("Invalid instrument configuration.".into());
         }
-        let mut host = Vst3Host::builder()
-            .sample_rate(f64::from(rate))
-            .block_size(frames as usize)
-            .build()?;
-        let mut plugin = host.load_plugin_class(path, id)?;
-        let info = plugin.info();
-        if !info.uid.eq_ignore_ascii_case(id) || !info.has_midi_input {
-            return Err("The selected class is missing or has no MIDI input.".into());
+        let mut plugin = plugin::load(path, id, rate, frames as usize)?;
+        if !plugin.info().has_midi_input {
+            return Err("The selected class has no MIDI input.".into());
         }
         if let Some(bytes) = state {
             plugin.load_state(bytes)?;

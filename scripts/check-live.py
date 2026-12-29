@@ -43,6 +43,17 @@ def spectrum(begin_ms):
     return level
 
 
+def check_pitch(ms, note, expected, frequencies):
+    level = spectrum(ms)
+    measured = max(frequencies, key=level)
+    if level(measured) < 0.004:
+        sys.exit(f"Missing {note}")
+    if abs(measured - expected) > 2:
+        sys.exit(f"Expected {note} ({expected} Hz) at {rate} Hz, measured near {measured} Hz")
+    print(f"PASS {note} near {measured} Hz at {rate} Hz")
+    return measured
+
+
 # One instrument, all three, one frozen, then one killed. A missing worker
 # interval at 128 frames is long enough to detect even inside a loud note.
 attack = int(Path(sys.argv[2]).read_text())
@@ -69,19 +80,9 @@ if before > 1.1 * peaks[3] or after < 1.15 * before:
 if any(section(attack + 420, attack + 580)) or max(map(abs, section(attack + 720, attack + 900))) < 0.001:
     sys.exit("Panic did not silence the rack or the next attack failed")
 
-# Nekobi can start sharp at 48 kHz. Measure the two intervals from the
-# surviving note and report absolute tuning separately. A saved live +12
-# would move the entire fundamental outside this C4 search window.
-first = spectrum(60)
-reference = max(range(250, 301), key=first)
-if first(reference) < 0.004:
-    sys.exit("Missing initial C4 after reopening the rack")
-if abs(reference - 261.63) <= 2:
-    print(f"PASS initial C4 near {reference} Hz at {rate} Hz")
-elif rate == 48000 and abs(reference - 285) <= 2:
-    print(f"Tuning warning · initial C4 measured near {reference} Hz (expected 261.63 Hz)")
-else:
-    sys.exit(f"Expected C4 at {rate} Hz, measured near {reference} Hz")
+# Check absolute pitch before measuring intervals. Layers running sharp
+# together can still produce a perfect fifth and octave.
+reference = check_pitch(60, "initial C4", 261.63, range(250, 301))
 
 # The shared C5 becomes G4 on layer 2 and stays C5 on layer 3. The live
 # +5 applies only to fresh global notes. C4's own second harmonic stays
@@ -96,8 +97,7 @@ for ms, expect_fixed, expect_octave in [
     notes = [level(hz) for hz in (reference, fixed, octave)]
     if [v > 0.0025 for v in notes] != [True, expect_fixed, expect_octave]:
         sys.exit(f"Unexpected held, fixed and bypassed levels at {ms} ms: {notes}")
-if spectrum(attack + 720)(440) < 0.004:
-    sys.exit("Expected physical E4 to play A4 after live transpose +5 and Panic")
+check_pitch(attack + 720, "A4 after Panic (E4 +5)", 440, range(420, 501))
 print(f"PASS saved splits, velocity, per-layer transpose, stall, exit, retry and Panic · longest silence during hold {longest} frames")
 
 
