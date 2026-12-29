@@ -114,7 +114,7 @@ Type `transpose 2` while playing. The next middle C (60) sends D4 (62) to piano,
 
 Rindra checks physical keys and velocity before applying each shift. A pitch outside MIDI 0–127 skips only that layer. Held notes release at their original pitches. Saved modes survive reopening and worker retry. The live global shift resets on reopen.
 
-Check the instrument’s tuning before performing. In our [Nekobi tests](design/live-vst3.md#per-layer-transpose-and-tuning), the initial note played sharp at 48 kHz and in tune at 44.1 kHz.
+Check the instrument’s tuning before performing. Rindra now handles a [sample rate issue in Nekobi 1.1.0 on Linux](design/live-vst3.md#nekobi-sample-rate-setup). It played in tune at 44.1 and 48 kHz in our tests. No transpose adjustment is needed.
 
 ### Share a sustain pedal
 

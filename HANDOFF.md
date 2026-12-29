@@ -1,10 +1,10 @@
 # Rindra development handoff
 
-Updated 29 December 2026. **MIDI faders with Pickup** are implemented. The suggested next step is **MIDI Learn for Main faders**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
+Updated 29 December 2026. **MIDI faders with Pickup** are implemented. The worker now handles the **Nekobi 1.1.0 tuning issue on Linux**. The suggested next step is **MIDI Learn for Main faders**. This is a working summary for a new session. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
 
 ## When the user says “continue”
 
-1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `bc12895`.
+1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `34cea2c`.
 2. Read the [agreed direction and design index](design/conception.md#agreed-direction) and the detailed sections for the feature in progress. Keep confirmed decisions distinct from proposals, examples and test results. A later correction takes precedence over an earlier option.
 3. Start at the first unfinished item below. The user prefers autonomous progress on routine decisions and focused local commits after checks and staged review. Respect newer requests.
 4. Record new product decisions and corrections in the relevant design notes. Keep this file current with completed work, checks and the next action. Keep machine-specific files, personal racks and plugin binaries out of Git.
@@ -69,9 +69,11 @@ cargo test --locked --release -p rindra-worker -- --ignored
 RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 ```
 
-The MIDI fader changes passed formatting, Clippy, the release build and 119 workspace tests in each of debug and release on Debian. All seven environment-specific tests passed separately. The known DPF controller and teardown warnings remain.
+The tuning changes passed formatting, Clippy, the release build and 120 workspace tests in each of debug and release on Debian. Both Nekobi worker tests, the Kars worker test and the scanner isolation check passed separately. The known DPF controller and teardown warnings remain.
 
-**Nekobi tuning remains open.** All four [MIDI fader recordings](design/live-vst3.md#main-fader-pickup) passed the interval, recovery, sustain and Pickup checks at 128 and 256 frames. Initial C4 measured near 261 Hz at 44.1 kHz and 285 Hz at 48 kHz, including a 48 kHz recording from before this feature. See [measurements and the offline reproduction](design/live-vst3.md#per-layer-transpose-and-tuning). Two earlier [output-pair checks](design/pipewire-baseline.md#additional-output-pair-checks-on-28-december) had discontinuities at block boundaries. The latest run passed.
+**Nekobi tuning on Linux** (`34cea2c`). The [shared loader](crates/rindra-worker/src/plugin.rs) prepares the sample rate before constructing the playing instance of Nekobi 1.1.0 at rates other than 44.1 kHz. Keep the setup on Panic as well as startup and retry. The [recording check](scripts/check-live.py) now rejects both a sharp initial C4 and a sharp A4 after Panic. All [six recordings](design/live-vst3.md#nekobi-sample-rate-setup) passed at 44.1 or 48 kHz with 128 or 256 frames. Recheck the workaround when updating Nekobi or `vst3-host`.
+
+Two earlier [output-pair checks](design/pipewire-baseline.md#additional-output-pair-checks-on-28-december) had discontinuities at block boundaries. The latest run passed.
 
 In the earlier split series the final three 128-frame and three 256-frame Nekobi recordings passed. Two earlier 128-frame checks failed. One retained recording has two 128-frame gaps and PipeWire graph errors despite zero reported output xruns. The cause is open. See [VST3 timing and diagnostics](design/live-vst3.md#timing-and-diagnostics) and `target/rindra-vst3.*`. Compare with `RINDRA_TEST_VST3_FRAMES=256 ./scripts/check-pipewire.sh --vst3`. The same 128-frame gap threshold applies.
 

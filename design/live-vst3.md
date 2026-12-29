@@ -103,7 +103,26 @@ All four recordings passed the interval and recovery checks. The 44.1 kHz runs a
 | 48,000 | 128 | 285 | 0.085 | 0 / 0 |
 | 48,000 | 256 | 285 | 0.094 | 0 / 0 |
 
-**Open tuning issue with Nekobi 1.1.0.** C4 should be about 261.63 Hz. The initial 285 Hz also occurred in a recording made before per-layer transpose. In a separate offline test using the worker’s instrument loader, the first Nekobi instance rendered MIDI note 69 near 479 Hz at 48 kHz and 440 Hz at 44.1 kHz. At 48 kHz a replacement loaded while the previous instance was still present could play at 440 Hz. The cause remains open. Check tuning on startup and after recovery. The player applies no plugin-specific correction.
+The initial 285 Hz also occurred in a recording made before per-layer transpose. The following investigation identified the cause and verified a workaround.
+
+### Nekobi sample rate setup
+
+On 29 December 2026 an offline render through `vst3-host` 0.12.0 reproduced the fault without the player, MIDI devices or PipeWire. At 48 kHz the first instance played MIDI note 69 at 478.72 Hz. A second instance opened while the first remained loaded played 439.87 Hz. Switching the next instance to 44.1 kHz produced 404.11 Hz. The pitch followed the previous sample rate.
+
+[Nekobi 1.1.0](https://github.com/DISTRHO/DPF-Plugins/blob/v1.7/plugins/Nekobi/DistrhoPluginNekobi.cpp#L86-L94) sets the oscillator time step in its constructor. Its synth never updates that value on a [sample rate change](https://distrho.github.io/DPF/classPlugin.html). In the [Debian source archive](https://deb.debian.org/debian/pool/main/d/dpf-plugins/dpf-plugins_1.7+ds.orig.tar.xz), `dpf/distrho/src/DistrhoPluginVST3.cpp` starts the first instance at 44.1 kHz. Later, `setup_processing` saves the host rate for the next instance. Playing a 44.1 kHz oscillator at 48 kHz explains the shift from 261.63 Hz to about 285 Hz.
+
+Since `34cea2c` the [worker and probe](../crates/rindra-worker/src/plugin.rs) configure a temporary instance at the requested rate and keep it alive until the playing instance exists. Only the playing instance receives the patch, state and MIDI. The worker skips this extra load at 44.1 kHz and limits it to the Linux Nekobi 1.1.0 class. It runs on startup, retry and Panic. Skipping it on Panic produced 479 Hz again because module teardown clears the cached setup. The worker leaves MIDI pitches and saved tuning untouched.
+
+Three consecutive offline loads at 48 kHz each produced 261.61 Hz for C4 and 439.87 Hz for A4. The [recording check](../scripts/check-live.py) now requires both notes within 2 Hz of target. It rejected the old 285 Hz recording and a separate recording with 479 Hz after Panic.
+
+| Rate (Hz) | Frames | C4 on reopen (Hz) | A4 after Panic (Hz) | Late callbacks on survivor / replacement |
+|---:|---:|---:|---:|---:|
+| 44,100 | 128 | 261 | 440 | 0 / 0 |
+| 44,100 | 256 | 261 | 440 | 0 / 0 |
+| 48,000 | 128 | 261 | 440 | 1 / 1 |
+| 48,000 | 256 | 261 | 440 | 0 / 1 |
+
+All four private PipeWire recordings passed, including the fifth on retry, pedal and Pickup checks. Repeat runs at 48 kHz also passed, with 1 / 1 late callbacks at 128 frames and 0 / 0 at 256. All six runs reported zero output xruns. The longest near-silent stretch in the held note was five frames. The tests cover virtual MIDI on Debian.
 
 ## Saved velocity response
 
@@ -139,7 +158,7 @@ After Panic, the test played the same physical C5 on input 2 three times, each f
 | 48,000 | 128 | 0 | 0.00362 | 0 | 0.073 |
 | 48,000 | 256 | 0 | 0.00362 | 0 | 0.114 |
 
-All four private PipeWire runs passed with zero reported output xruns and zero late callbacks on the survivor and replacement. The [48 kHz tuning warning](#per-layer-transpose-and-tuning) remains. The [simulated recovery test](../src/audio/play/recovery.rs) checks the exact CC64 sequence for Immediate and Next press, including values 63 and 64. The [routing tests](../src/audio/play/tests.rs) cover separate channels, ignored pedals and disconnecting a shared pedal while a key on another input remains down. Real keyboards and other patches still need testing.
+All four private PipeWire runs passed with zero reported output xruns and zero late callbacks on the survivor and replacement. These runs predated the [48 kHz tuning fix](#nekobi-sample-rate-setup). The [simulated recovery test](../src/audio/play/recovery.rs) checks the exact CC64 sequence for Immediate and Next press, including values 63 and 64. The [routing tests](../src/audio/play/tests.rs) cover separate channels, ignored pedals and disconnecting a shared pedal while a key on another input remains down. Real keyboards and other patches still need testing.
 
 ## Main fader Pickup
 
@@ -155,6 +174,6 @@ A sweep on input 1 left this assignment alone. Input 2 started at 106. Moving to
 | 48,000 | 128 | 1.0000 | 0.2513 | 3.9822 | 1.0015 |
 | 48,000 | 256 | 1.0000 | 0.2512 | 3.9819 | 1.0012 |
 
-All four private PipeWire runs passed. The [48 kHz tuning warning](#per-layer-transpose-and-tuning) remains. The [four-channel simulation](../src/audio/play/tests/faders.rs) separately checks every Monitor sample while linked targets pick up at different positions on Main. These tests use virtual MIDI. Physical fader travel and response time remain unmeasured.
+All four private PipeWire runs passed. These runs predated the [48 kHz tuning fix](#nekobi-sample-rate-setup). The [four-channel simulation](../src/audio/play/tests/faders.rs) separately checks every Monitor sample while linked targets pick up at different positions on Main. These tests use virtual MIDI. Physical fader travel and response time remain unmeasured.
 
 After the endpoint correction in `bc12895`, the 44.1 kHz / 128-frame and 48 kHz / 256-frame checks passed again. [Core tests](../crates/rindra-core/tests/controls.rs) cover two additional cases. Reaching a fractional dB endpoint keeps its exact value for recall. If the first movement across a marker lands at the very end of travel, returning to that point keeps the contact level until the opposite end is reached.
