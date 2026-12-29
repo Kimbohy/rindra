@@ -37,6 +37,19 @@ fn linked_targets_have_independent_markers_and_may_be_reversed() {
 }
 
 #[test]
+fn a_skipped_marker_at_the_end_keeps_the_contact_level_on_return() {
+    for (end, step) in [(0, 1), (127, 126)] {
+        let mut target = Pickup::new(-24.0, 0.0, -18.0, Some(127 - end)).unwrap();
+        assert_eq!(target.update(end), -18.0);
+        assert!((target.update(step) + 18.0).abs() < 0.2);
+        assert_eq!(target.update(end), -18.0);
+        // Visiting the opposite endpoint restores the full range.
+        target.update(127 - end);
+        assert_eq!(target.update(end), if end == 0 { -24.0 } else { 0.0 });
+    }
+}
+
+#[test]
 fn decimal_endpoints_can_be_recalled_in_either_direction() {
     for (from, to, end) in [(-60.0, -0.1, 127), (-0.1, -60.0, 0)] {
         let mut target = Pickup::new(from, to, -59.0, None).unwrap();

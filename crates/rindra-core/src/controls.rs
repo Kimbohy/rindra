@@ -96,18 +96,19 @@ impl Pickup {
         }
         let previous = self.previous.replace(position);
         if let Some((anchor, level)) = self.anchor {
-            // Preserve the exact endpoints for a later recall. Interpolation
-            // at full travel can round just outside the assigned interval.
-            self.db = if position == 0 {
+            // Contact can itself be at an end after a skipped marker. Keep
+            // that level on return. At other ends avoid rounding the result
+            // of interpolation outside the assigned interval on recall.
+            self.db = if position == anchor {
+                level
+            } else if position == 0 {
                 self.from
             } else if position == 127 {
                 self.to
             } else if position < anchor {
                 level + (self.from - level) * (f32::from(anchor - position) / f32::from(anchor))
-            } else if position > anchor {
-                level + (self.to - level) * (f32::from(position - anchor) / f32::from(127 - anchor))
             } else {
-                level
+                level + (self.to - level) * (f32::from(position - anchor) / f32::from(127 - anchor))
             };
             if position == 0 || position == 127 {
                 self.anchor = Some((position, self.db));
