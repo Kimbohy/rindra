@@ -96,7 +96,13 @@ impl Pickup {
         }
         let previous = self.previous.replace(position);
         if let Some((anchor, level)) = self.anchor {
-            self.db = if position < anchor {
+            // Preserve the exact endpoints for a later recall. Interpolation
+            // at full travel can round just outside the assigned interval.
+            self.db = if position == 0 {
+                self.from
+            } else if position == 127 {
+                self.to
+            } else if position < anchor {
                 level + (self.from - level) * (f32::from(anchor - position) / f32::from(anchor))
             } else if position > anchor {
                 level + (self.to - level) * (f32::from(position - anchor) / f32::from(127 - anchor))

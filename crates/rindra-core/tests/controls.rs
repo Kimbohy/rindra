@@ -37,6 +37,21 @@ fn linked_targets_have_independent_markers_and_may_be_reversed() {
 }
 
 #[test]
+fn decimal_endpoints_can_be_recalled_in_either_direction() {
+    for (from, to, end) in [(-60.0, -0.1, 127), (-0.1, -60.0, 0)] {
+        let mut target = Pickup::new(from, to, -59.0, None).unwrap();
+        let marker = target.waiting_for().unwrap();
+        assert_eq!(target.update(marker), -59.0);
+        let db = target.update(end);
+        assert_eq!(db, -0.1);
+        let mut recalled = Pickup::new(from, to, db, None).unwrap();
+        assert_eq!(recalled.waiting_for(), Some(end));
+        assert_eq!(recalled.update(end), db);
+        assert_eq!(recalled.update(127 - end), -60.0);
+    }
+}
+
+#[test]
 fn velocity_tables_exclude_releases_and_respect_bounds() {
     assert!(Velocity::new(0, 127, None, Curve::Linear).is_none());
     assert!(Velocity::new(10, 127, Some(10), Curve::Hard).is_none());
