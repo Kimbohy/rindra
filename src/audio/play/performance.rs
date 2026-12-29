@@ -28,6 +28,12 @@ fn private_vst3_performance() {
             &vst,
             "--gain",
             "-18",
+            "--main-fader",
+            "2",
+            "1",
+            "21",
+            "-30",
+            "-6",
             "--keys",
             "60",
             "64",
@@ -130,7 +136,17 @@ fn private_vst3_performance() {
     assert_eq!(layers[1].sustain.source, PedalSource::Input(0));
     assert_eq!(layers[1].sustain.entry, Entry::Next);
     assert_eq!(layers[2].sustain.source, PedalSource::Off);
-    use super::mix::Setup;
+    use super::mix::{MainFader, Setup};
+    assert_eq!(
+        layers[0].main_fader,
+        MainFader::Pickup {
+            input: 1,
+            channel: 1,
+            cc: 21,
+            from_db: -30.0,
+            to_db: -6.0,
+        }
+    );
     let mut expected = super::mix::Mix::stereo([-18.0, -24.0, -24.0]);
     for edit in [
         Setup::Bus("group", "upper"),
@@ -270,6 +286,28 @@ fn private_vst3_performance() {
     pause(150);
     second.send(&[0x80, 72, 0]).unwrap();
     pause(450);
+    // A sweep on the note keyboard must leave the assigned control alone.
+    // Input 2 crosses the marker (64) without landing on it. Compare equal
+    // attacks before contact, at contact, at both ends and after a manual edit.
+    for position in [0, 64, 127] {
+        first.send(&[0xb0, 21, position]).unwrap();
+    }
+    for position in [106, 40, 0, 127, 110] {
+        if position == 110 {
+            writeln!(console, "send 1 main -18").unwrap();
+            assert!(
+                lines
+                    .by_ref()
+                    .any(|line| line.unwrap() == "1 → main · -18 dB")
+            );
+        }
+        second.send(&[0xb0, 21, position]).unwrap();
+        pause(75);
+        first.send(&[0x90, 64, 90]).unwrap();
+        pause(250);
+        first.send(&[0x80, 64, 0]).unwrap();
+        pause(75);
+    }
     writeln!(console, "quit").unwrap();
     for line in lines {
         println!("{}", line.unwrap());

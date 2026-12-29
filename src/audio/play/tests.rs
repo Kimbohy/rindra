@@ -1,3 +1,5 @@
+mod faders;
+
 use super::*;
 use rindra_core::Message;
 use std::time::Duration;
@@ -257,8 +259,15 @@ struct SimulatedRack {
 impl SimulatedRack {
     fn new(setup: &str) -> Self {
         let args: Vec<_> = setup.split_whitespace().map(String::from).collect();
-        let options = options::Options::parse(&args).unwrap();
-        let (inputs, readers) = options.ids.iter().map(|_| midi::pipe()).unzip();
+        Self::from_options(&mut options::Options::parse(&args).unwrap(), 2)
+    }
+
+    fn from_options(options: &mut options::Options<'_>, channels: usize) -> Self {
+        let (mut inputs, readers): (Vec<_>, Vec<_>) =
+            options.ids.iter().map(|_| midi::pipe()).unzip();
+        for (i, writer) in inputs.iter_mut().enumerate() {
+            options.midi_faders.connect(i, writer);
+        }
         let (instruments, workers): (Vec<_>, Vec<_>) = options
             .layers
             .iter()
@@ -273,7 +282,7 @@ impl SimulatedRack {
             Arc::default(),
             instruments,
             8,
-            options.routing.bind(2).unwrap(),
+            options.routing.bind(channels).unwrap(),
         )
         .unwrap();
         Self {

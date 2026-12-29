@@ -101,19 +101,31 @@ if spectrum(attack + 720)(440) < 0.004:
 print(f"PASS saved splits, velocity, per-layer transpose, stall, exit, retry and Panic · longest silence during hold {longest} frames")
 
 
-def pedal_peak(begin, end):
+def peak_after_retry(begin, end):
     samples = section(attack + begin, attack + end)
     if len(samples) < (end - begin) * rate // 1000:
-        sys.exit("Short pedal recording")
+        sys.exit("Short recording after retry")
     return max(map(abs, samples))
 
 
 # Three C5 strikes on input 2, each held for 150 ms. Leave margins
 # for scheduling jitter. Nekobi can decay slowly after the shared lift.
-strikes = [pedal_peak(t + 40, t + 120) for t in (1350, 2025, 3725)]
-own = pedal_peak(1660, 1880)
-shared = pedal_peak(2330, 2540)
-after_lift = pedal_peak(3990, 4190)
+strikes = [peak_after_retry(t + 40, t + 120) for t in (1350, 2025, 3725)]
+own = peak_after_retry(1660, 1880)
+shared = peak_after_retry(2330, 2540)
+after_lift = peak_after_retry(3990, 4190)
 if min(strikes) < 0.001 or own > 1e-5 or shared < 0.001 or after_lift > 1e-5:
     sys.exit(f"Unexpected pedal response · attacks {strikes}, release peaks {own}, {shared}, {after_lift}")
 print(f"PASS shared pedal after retry · release peaks with own {own:.5f}, shared {shared:.5f}, fresh note after lift {after_lift:.5f}")
+
+# Identical E4 attacks, 400 ms apart. Compare the first attack with the
+# skipped marker, both endpoints and the newly armed manual level.
+fader = [peak_after_retry(t + 60, t + 190) for t in range(4400, 6400, 400)]
+if min(fader) < 0.0001:
+    sys.exit(f"Missing MIDI fader attack: {fader}")
+ratios = [level / fader[0] for level in fader[1:]]
+expected = [1, 10 ** (-12 / 20), 10 ** (12 / 20), 1]
+if any(abs(r / target - 1) > 0.05 for r, target in zip(ratios, expected)):
+    sys.exit(f"Unexpected MIDI fader levels: {fader}, ratios {ratios}")
+print("PASS MIDI Pickup · relative peaks at contact, low, high and manual edit",
+      [round(r, 4) for r in ratios])
