@@ -4,6 +4,16 @@
 
 **Agreed.** Use **Pickup** by default. When the physical fader is higher than the recalled position, the mix holds its recalled level while the musician lowers the fader to the marker. Further movement controls the sound. Each linked target has its own marker. The preview applies this rule from below as well.
 
+## Implemented in the player
+
+The [single-scene CLI](../README.md#control-main-with-a-midi-fader) takes explicit assignments for direct instrument sends to Main. Type `mix` to see the source, last physical position, endpoints and status for each target. The [rack](project-storage.md#implemented-rack-snapshots) saves the assignment and accepted send level. Automatic Learn and the scene changes below are still proposals.
+
+The [MIDI input](../src/midi.rs) gives each assigned input, channel and CC combination its own queue of 256 positions. Unassigned controls are ignored. Notes and sustain keep a separate queue. The [control thread](../src/audio/play/mix/faders.rs) checks the controls before console commands on each poll, normally about every 5 ms. Every position reaches each target’s [Pickup](../crates/rindra-core/src/controls.rs) in order, including intermediate endpoint visits and skipped markers. Only the final changed gains for a linked control go to the mixer, together at a block boundary. The mixer ramps across one audio block.
+
+If the mixer queue is busy, the control thread leaves the sweep queued until all linked edits fit. An overflow discards the incomplete sweep, holds the accepted levels and rearms Pickup for that control. Losing the input clears its physical position. An accepted numeric send edit recalculates only that target’s marker. A mute leaves Pickup active. Levels outside the assigned range stay unchanged and show a warning until a manual edit brings them back into range.
+
+The [simulated tests](../src/audio/play/tests/faders.rs) cover separate Main and Monitor pairs, linked targets, muted edits, controller loss and releases during overload. [Private PipeWire recordings](live-vst3.md#main-fader-pickup) measure Pickup and manual edits with a real VST3 instrument and virtual controllers.
+
 ## A quieter chorus
 
 The piano sits at −4 dB in Verse. The physical fader is at 106. Chorus recalls the piano at −18 dB. Switching scenes applies the recalled level immediately. The physical control stays where the player left it.
@@ -43,7 +53,7 @@ With Pickup, the two instruments can reach their markers at different times. Sho
 - **Range.** Map the two endpoints linearly in dB for this experiment. The preview uses −24 to 0 dB and whole-number endpoints. Reject identical endpoints. If a recalled or manually edited level is outside the assigned interval, hold it and show the problem. The player can widen the interval or move the on-screen fader into range. Never clamp a recalled show level silently.
 - **Pickup.** Find the nearest physical position for the target, including reversed ranges. An exact match at recall can follow immediately. Otherwise catch the first movement that reaches or crosses the marker. Leave the level unchanged on that event, even if several controller values were skipped. From the actual contact position, use Scale for the remaining movement to avoid a second jump.
 - **Scale.** Anchor the current position and gain. Interpolate separately toward each assigned endpoint. Once a physical end is reached through that interpolation, restore normal full-range travel. If initially resting at an end, use the available direction. Check the feel of short travel and coarse controls with the player's keyboard.
-- **Timing.** Restore the scene, resolve its current faders and mappings, then pair each target level with the latest physical position. Preserve endpoint visits and pickup crossings when combining rapid controller messages. Keep [note and pedal releases](midi-engine.md#remember-each-press-until-its-release) independent. Smoothing on the audio path still needs testing.
+- **Timing.** Restore the scene, resolve its current faders and mappings, then pair each target level with the latest physical position. Preserve endpoint visits and pickup crossings when combining rapid controller messages. Keep [note and pedal releases](midi-engine.md#remember-each-press-until-its-release) independent. Check the one-block ramp with a physical controller at different buffer sizes.
 - **Storage.** Save logical mappings, direction, endpoints and behavior in the project. Keep live positions, captured candidates, Scale starting points and pickup state out of saves. Use the existing [per-scene fader preferences](project-storage.md#scene-recall-during-a-show) to decide which level to recall.
 - **Other control types.** Use press edges for Next Scene and Panic. Keep sustain separate and deliver pedal-up to earlier sounds even while learning. Relative encoders need an explicit increment format. Motor feedback needs separate testing. The absolute fader rules do not cover those devices.
 

@@ -27,7 +27,7 @@ RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 
 The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with Kars 1.1.0. It varies block lengths, sends notes, CC64 and releases, resets the generation, verifies silence and plays a fresh note. Both DPF plugins logged an assertion for controller number 130 during mapping discovery. The adapter queries this number for program changes. Neither worker exited during these tests. The checks do not establish that the instruments respond musically to sustain.
 
-The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
+The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry) and [MIDI faders](#main-fader-pickup). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
 
 ## Original recorded results
 
@@ -140,3 +140,21 @@ After Panic, the test played the same physical C5 on input 2 three times, each f
 | 48,000 | 256 | 0 | 0.00362 | 0 | 0.114 |
 
 All four private PipeWire runs passed with zero reported output xruns and zero late callbacks on the survivor and replacement. The [48 kHz tuning warning](#per-layer-transpose-and-tuning) remains. The [simulated recovery test](../src/audio/play/recovery.rs) checks the exact CC64 sequence for Immediate and Next press, including values 63 and 64. The [routing tests](../src/audio/play/tests.rs) cover separate channels, ignored pedals and disconnecting a shared pedal while a key on another input remains down. Real keyboards and other patches still need testing.
+
+## Main fader Pickup
+
+On 29 December 2026 the [live test](../src/audio/play/performance.rs) at `384e3c0` saved a schema 7 rack. Layer 1 used input 1 for notes and input 2, channel 1, CC 21 for its Main fader. The saved level was −18 dB and the endpoints were −30 and −6 dB. After reopening, worker loss, retry and the pedal sequence, the player repeated the same physical E4 five times.
+
+A sweep on input 1 left this assignment alone. Input 2 started at 106. Moving to 40 crossed the marker at 64. The next two moves reached 0 and 127. A console edit restored −18 dB before the last move to 110. The [recording check](../scripts/check-live.py) compares each peak with the first attack and allows 5% deviation from the expected amplitude ratio.
+
+| Rate (Hz) | Frames | Cross marker | Low end | High end | After manual edit |
+|---:|---:|---:|---:|---:|---:|
+| Expected | | 1.0000 | 0.2512 | 3.9811 | 1.0000 |
+| 44,100 | 128 | 1.0001 | 0.2512 | 3.9814 | 1.0014 |
+| 44,100 | 256 | 1.0001 | 0.2512 | 3.9823 | 1.0011 |
+| 48,000 | 128 | 1.0000 | 0.2513 | 3.9822 | 1.0015 |
+| 48,000 | 256 | 1.0000 | 0.2512 | 3.9819 | 1.0012 |
+
+All four private PipeWire runs passed. The [48 kHz tuning warning](#per-layer-transpose-and-tuning) remains. The [four-channel simulation](../src/audio/play/tests/faders.rs) separately checks every Monitor sample while linked targets pick up at different positions on Main. These tests use virtual MIDI. Physical fader travel and response time remain unmeasured.
+
+After the endpoint correction in `bc12895`, the 44.1 kHz / 128-frame and 48 kHz / 256-frame checks passed again. [Core tests](../crates/rindra-core/tests/controls.rs) cover two additional cases. Reaching a fractional dB endpoint keeps its exact value for recall. If the first movement across a marker lands at the very end of travel, returning to that point keeps the contact level until the opposite end is reached.

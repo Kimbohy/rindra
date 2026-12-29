@@ -59,12 +59,13 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 
 | Layer option | Meaning | Default |
 |---|---|---|
-| `--input N` | Select a note input by position in the command, starting at 1. Use every listed input for notes or sustain. | 1 |
+| `--input N` | Select a note input by position in the command, starting at 1. Use every listed input for notes, sustain or a fader. | 1 |
 | `--pedal SOURCE` | Follow the layer's `own` input, select input N or choose `off` to ignore sustain | `own` |
 | `--pedal-entry MODE` | On retry, follow a held pedal (`immediate`) or wait for a new press (`next`) | `immediate` |
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
 | `--preset FILE.vstpreset` | Import a matching VST3 preset before playback. | Plugin default |
 | `--gain DB` | Initial Main and Monitor sends, from −60 to 0 dB | −18 dB |
+| `--main-fader INPUT CHANNEL CC FROM_DB TO_DB` | [Control this layer's Main send](#control-main-with-a-midi-fader) with an absolute MIDI knob or fader | Unassigned |
 | `--keys MIN MAX` | Inclusive physical MIDI note numbers, before transpose | 0 to 127 |
 | `--velocity MIN MAX` | Inclusive attack range from 1 to 127 | 1 to 127 |
 | `--velocity-curve CURVE` | Choose `linear`, `soft`, `hard` or `fixed N` with N from 1 to 127 | `linear` |
@@ -158,6 +159,23 @@ Mixer setup options apply in order after Rindra creates or loads the rack.
 - `--master BUS DB` sets the level of the whole bus. For masters and sends, use −60 through 0 dB, or `mute` and `unmute` on existing controls. Changing a muted level leaves it muted.
 - `--mix NAME` plays a single output or monitor on pair 1. Groups feed other buses and cannot be selected directly.
 
+### Control Main with a MIDI fader
+
+Use one physical control to adjust two instruments in opposite directions. Here both layers get notes from input 1. A separate controller on input 2 sends CC 21 on channel 1.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'KEYS_ID' 'CONTROLLER_ID' \
+  --vst3 '/path/to/Piano.vst3' --gain -18 --main-fader 2 1 21 -24 0 \
+  --vst3 '/path/to/Strings.vst3' --gain -14 --main-fader 2 1 21 0 -24
+```
+
+Type `mix` to see the physical position and each layer's **Pickup** marker. Start high and move down. The strings pick up at 74 and the piano at 32. Reaching or crossing a marker leaves the level unchanged. Further movement adjusts that layer. Turning the control up eventually brings the piano to 0 dB and the strings to −24 dB. Monitor keeps its original levels.
+
+- For a knob on the playing keyboard, use just one input ID and set the first fader argument to 1. Use channels 1–16 and CC 0–119 except 64, which is reserved for sustain.
+- The last two numbers set the levels at positions 0 and 127. Choose different values between −60 and 0 dB. Each layer can have one assignment and needs a direct send to Main.
+- A command such as `send 1 main -12` updates that layer's marker. A level outside the assigned range stays put until you set it back inside the range. Muting keeps the fader active so you can adjust a level before unmuting.
+- Saving keeps the assignments and accepted levels. Reopening starts with unknown physical positions. Check the [recorded example](design/live-vst3.md#main-fader-pickup) for the measured effect.
+
 ### Assign stereo output pairs
 
 Run `rindra outputs` to find a device with at least four channels. Pair 1 uses channels 1–2, pair 2 uses 3–4, and so on. Check the actual sockets at low volume. A headphone socket that mirrors the first pair carries the same signal.
@@ -203,9 +221,9 @@ To reopen it, provide the local output and the same number of MIDI inputs in the
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal source and pedal entry mode, plus all buses, sends, levels and mutes accepted before the save command. Saving writes a new schema 6 file and leaves the original intact.
+The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses, sends, levels and mutes accepted before the save command. Saving writes a new schema 7 file and leaves the original intact.
 
-Racks from schemas 1–5 follow each layer's own pedal immediately. Schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
+Racks from schemas 1–6 open with no MIDI fader assignments. Schemas 1–5 follow each layer's own pedal immediately. Schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
 
 Live transpose resets on open. Device IDs, buffer size, plugin locations, output assignments and the console input selection stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
 
@@ -217,7 +235,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 
 | Command | Result |
 |---|---|
-| `mix` | List output pairs, bus masters, sends, mute states and console status. An open return shows its source, rate, buffer resets and input xruns. |
+| `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
 | `retry return` | Reopen the console input chosen at launch after an input failure. |
 | `send 2 monitor -24` | Set instrument 2's Monitor send to −24 dB. A group name can replace the instrument number. |
 | `master main mute` | Silence Main. Use `master main unmute` to restore it. Both `send` and `master` accept a level, `mute` or `unmute`. |
