@@ -1,8 +1,10 @@
 //! Portable logical routes. Only the controller owns names and decibel values.
 mod controls;
+mod faders;
 
 use crate::audio::stream::Pair;
 pub(super) use controls::{Controller, Port, Setup};
+pub(super) use faders::{MainFader, MidiFaders};
 use rindra_core::{Bus, BusKind, Engine, MixPlan, MixSource};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

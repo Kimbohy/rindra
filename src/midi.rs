@@ -34,6 +34,8 @@ fn decode(bytes: &[u8]) -> Option<(u8, Message)> {
 pub(crate) struct Writer {
     queue: Producer<Event>,
     lost: Arc<AtomicBool>,
+    #[cfg(feature = "audio")]
+    controls: Vec<ControlWriter>,
 }
 
 pub struct Reader {
@@ -59,14 +61,50 @@ pub(crate) fn pipe() -> (Writer, Reader) {
         Writer {
             queue: tx,
             lost: lost.clone(),
+            #[cfg(feature = "audio")]
+            controls: Vec::new(),
         },
         Reader { queue: rx, lost },
     )
 }
 
 impl Writer {
+    // Subscribe once per physical control, before opening the MIDI port.
+    #[cfg(feature = "audio")]
+    pub fn watch_control(&mut self, channel: u8, cc: u8) -> ControlReader {
+        let (tx, rx) = RingBuffer::new(CAPACITY);
+        let overflow = Arc::new(AtomicBool::new(false));
+        self.controls.push(ControlWriter {
+            channel,
+            cc,
+            queue: tx,
+            overflow: overflow.clone(),
+        });
+        ControlReader {
+            queue: rx,
+            overflow,
+            lost: self.lost.clone(),
+        }
+    }
+
     pub(crate) fn capture(&mut self, at: Instant, bytes: &[u8]) {
         if self.lost.load(Ordering::Acquire) {
+            return;
+        }
+        #[cfg(feature = "audio")]
+        if let &[status @ 0xb0..=0xbf, cc @ 0..=119, position @ 0..=127] = bytes
+            && cc != 64
+        {
+            for control in &mut self.controls {
+                if control.channel == (status & 15) + 1 && control.cc == cc {
+                    if !control.overflow.load(Ordering::Acquire)
+                        && control.queue.push(position).is_err()
+                    {
+                        control.overflow.store(true, Ordering::Release);
+                    }
+                    break;
+                }
+            }
             return;
         }
         if let Some((channel, message)) = decode(bytes)
@@ -83,6 +121,43 @@ impl Writer {
             // through a path that works even with a completely full queue.
             self.lost.store(true, Ordering::Release);
         }
+    }
+}
+
+// A sweep must never consume the slots needed for a note or pedal release.
+#[cfg(feature = "audio")]
+struct ControlWriter {
+    channel: u8,
+    cc: u8,
+    queue: Producer<u8>,
+    overflow: Arc<AtomicBool>,
+}
+
+#[cfg(feature = "audio")]
+pub(crate) struct ControlReader {
+    queue: Consumer<u8>,
+    overflow: Arc<AtomicBool>,
+    lost: Arc<AtomicBool>,
+}
+
+#[cfg(feature = "audio")]
+impl ControlReader {
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// A gap could conceal a marker crossing. Discard the incomplete sweep
+    /// before accepting new positions and tell the caller to rearm Pickup.
+    pub fn positions(&mut self) -> Option<impl Iterator<Item = u8> + '_> {
+        if self.lost() {
+            return None;
+        }
+        if self.overflow.load(Ordering::Acquire) {
+            while self.queue.pop().is_ok() {}
+            self.overflow.store(false, Ordering::Release);
+            return None;
+        }
+        Some((0..self.queue.slots()).map(|_| self.queue.pop().unwrap()))
     }
 }
 
@@ -125,6 +200,13 @@ pub struct Inputs {
 
 impl Inputs {
     pub fn open(ids: &[String]) -> Result<(Self, Vec<Reader>), String> {
+        Self::open_with(ids, |_, _| {})
+    }
+
+    pub fn open_with(
+        ids: &[String],
+        mut setup: impl FnMut(usize, &mut Writer),
+    ) -> Result<(Self, Vec<Reader>), String> {
         if !(1..=MAX_INPUTS).contains(&ids.len()) {
             return Err(format!("Choose 1 to {MAX_INPUTS} IDs from rindra inputs."));
         }
@@ -140,7 +222,8 @@ impl Inputs {
                 format!("MIDI input '{id}' missing or ambiguous. Run rindra inputs.")
             })?;
             let name = midi.port_name(&port).map_err(|e| e.to_string())?;
-            let (writer, reader) = pipe();
+            let (mut writer, reader) = pipe();
+            setup(index, &mut writer);
             let lost = reader.lost.clone();
             let connection = midi
                 .connect(
@@ -282,6 +365,50 @@ mod tests {
         ] {
             assert!(decode(bytes).is_none());
         }
+    }
+
+    #[test]
+    #[cfg(feature = "audio")]
+    fn mapped_cc_traffic_has_independent_capacity_and_never_takes_a_release() {
+        let (mut tx, mut rx) = pipe();
+        let mut fast = tx.watch_control(16, 21);
+        let mut other = tx.watch_control(1, 21);
+        let now = Instant::now();
+        tx.capture(now, &[0x9f, 60, 90]);
+        tx.capture(now, &[0xbf, 64, 127]);
+        for _ in 0..=CAPACITY {
+            tx.capture(now, &[0xbf, 21, 12]);
+            tx.capture(now, &[0xb0, 22, 100]);
+            tx.capture(now, &[0xb0, 21, 128]);
+        }
+        tx.capture(now, &[0xb0, 21, 10]);
+        tx.capture(now, &[0xb0, 21, 127]);
+        tx.capture(now, &[0x9f, 60, 0]);
+        tx.capture(now, &[0xbf, 64, 0]);
+        assert!(!rx.lost());
+        assert_eq!(rx.queue.slots(), 4);
+        let messages = std::array::from_fn::<_, 4, _>(|_| rx.queue.pop().unwrap().message);
+        assert_eq!(
+            messages,
+            [
+                Message::NoteOn {
+                    key: 60,
+                    velocity: 90
+                },
+                Message::Sustain(127),
+                Message::NoteOff {
+                    key: 60,
+                    velocity: 0
+                },
+                Message::Sustain(0),
+            ]
+        );
+        assert!(fast.positions().is_none());
+        assert!(other.positions().unwrap().eq([10, 127]));
+        tx.capture(now, &[0xbf, 21, 65]);
+        assert!(fast.positions().unwrap().eq([65]));
+        rx.stop();
+        assert!(fast.lost() && other.lost());
     }
 
     #[test]

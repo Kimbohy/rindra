@@ -1,5 +1,5 @@
 use super::capture::Request;
-use super::mix::{Mix, Routing, Setup};
+use super::mix::{MainFader, MidiFaders, Mix, Routing, Setup};
 use super::response::Response;
 use super::sustain::{Entry, PedalSource, Sustain};
 use crate::audio::stream::Pair;
@@ -15,6 +15,7 @@ pub(super) struct Options<'a> {
     pub roots: Vec<PathBuf>,
     pub mix: Mix,
     pub routing: Routing,
+    pub midi_faders: MidiFaders,
 }
 
 #[derive(Clone)]
@@ -26,6 +27,7 @@ pub(super) struct Spec {
     pub response: Response,
     pub transpose: Transpose,
     pub sustain: Sustain,
+    pub main_fader: MainFader,
 }
 
 pub(super) fn semitones(text: &str) -> Option<i8> {
@@ -53,7 +55,7 @@ fn velocity_curve(name: &str, rest: &mut &[String]) -> Result<Curve, &'static st
 impl Spec {
     pub const ALL_KEYS: [u8; 2] = [0, 127];
 
-    // A controller used only for CC64 still occupies a position on reopen.
+    // A pedal or fader controller still occupies a position on reopen.
     pub fn input_count(layers: &[Self]) -> Result<usize, &'static str> {
         let mut used = [false; crate::midi::MAX_INPUTS];
         for layer in layers {
@@ -61,13 +63,16 @@ impl Spec {
             if pedal.is_none() && layer.sustain.entry == Entry::Next {
                 return Err("Cannot wait for a pedal press when the pedal is off.");
             }
-            for input in [Some(layer.input), pedal].into_iter().flatten() {
+            for input in [Some(layer.input), pedal, layer.main_fader.input()]
+                .into_iter()
+                .flatten()
+            {
                 *used.get_mut(input).ok_or("MIDI input is out of range.")? = true;
             }
         }
         let count = used.iter().filter(|&&assigned| assigned).count();
         if used[..count].contains(&false) {
-            return Err("Assign each MIDI input to notes or a pedal without gaps.");
+            return Err("Assign each MIDI input to notes, a pedal or a fader without gaps.");
         }
         Ok(count)
     }
@@ -202,6 +207,7 @@ impl<'a> Options<'a> {
                         response: Response::default(),
                         transpose: Transpose::Global,
                         sustain: Sustain::default(),
+                        main_fader: MainFader::Off,
                     });
                 }
                 _ => {
@@ -216,6 +222,20 @@ impl<'a> Options<'a> {
                             spec.plugin.preset = Some(value.into())
                         }
                         "--input" => spec.input = position(value)?,
+                        "--main-fader" if spec.main_fader == MainFader::Off => {
+                            let usage = "Use --main-fader INPUT CHANNEL CC FROM_DB TO_DB.";
+                            let [channel, cc, from_db, to_db, tail @ ..] = rest else {
+                                return Err(usage.into());
+                            };
+                            spec.main_fader = MainFader::Pickup {
+                                input: position(value)?,
+                                channel: channel.parse().map_err(|_| usage)?,
+                                cc: cc.parse().map_err(|_| usage)?,
+                                from_db: from_db.parse().map_err(|_| usage)?,
+                                to_db: to_db.parse().map_err(|_| usage)?,
+                            };
+                            rest = tail;
+                        }
                         "--pedal" => {
                             spec.sustain.source = match value.as_str() {
                                 "own" => PedalSource::Own,
@@ -305,7 +325,7 @@ impl<'a> Options<'a> {
             let count = Spec::input_count(&layers)?;
             if ids.len() != count {
                 return Err(format!(
-                    "This rack requires {count} distinct MIDI inputs in order. Assign each with --input or --pedal when creating a rack."
+                    "This rack requires {count} distinct MIDI inputs in order. Assign each with --input, --pedal or --main-fader when creating a rack."
                 ));
             }
             frames.get_or_insert(128);
@@ -327,6 +347,7 @@ impl<'a> Options<'a> {
             layers.len()
         };
         let routing = mix.resolve(instruments, &pairs)?;
+        let midi_faders = MidiFaders::prepare(&layers, &mix)?;
         if capture_pair.is_some() && capture_id.is_none() {
             return Err("Use --return-pair with --return AUDIO_ID.".into());
         }
@@ -345,6 +366,7 @@ impl<'a> Options<'a> {
             roots,
             mix,
             routing,
+            midi_faders,
         })
     }
 }
@@ -377,6 +399,51 @@ mod tests {
         assert_eq!(piano.mapping().map(49), None);
         assert_eq!(piano.mapping().map(50), Some(50));
         assert_eq!(bass.mapping().map(49), Some(49));
+    }
+
+    #[test]
+    fn main_faders_can_share_a_dedicated_input_and_reverse_the_range() {
+        let args: Vec<_> = "keys surface --vst3 piano --main-fader 2 16 119 -60 0 \
+            --vst3 pad --main-fader 2 16 119 0 -9.5 --vst3 bass"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let options = Options::parse(&args).unwrap();
+        assert_eq!(
+            options.layers[1].main_fader,
+            MainFader::Pickup {
+                input: 1,
+                channel: 16,
+                cc: 119,
+                from_db: 0.0,
+                to_db: -9.5,
+            }
+        );
+        assert_eq!(options.layers[2].main_fader, MainFader::Off);
+    }
+
+    #[test]
+    fn main_faders_require_a_valid_source_range_and_direct_send() {
+        for mapping in [
+            "2 1 21 -24 0",
+            "1 0 21 -24 0",
+            "1 17 21 -24 0",
+            "1 1 64 -24 0",
+            "1 1 120 -24 0",
+            "1 1 21 NaN 0",
+            "1 1 21 -60 1",
+            "1 1 21 -61 0",
+            "1 1 21 -5 -5",
+            "1 1 21 -24",
+            "1 1 21 -24 0 --main-fader 1 2 21 -24 0",
+            "1 1 21 -24 0 --send 1 main off",
+        ] {
+            let args: Vec<_> = format!("kb --vst3 piano --main-fader {mapping}")
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+            assert!(Options::parse(&args).is_err(), "{mapping}");
+        }
     }
 
     #[test]

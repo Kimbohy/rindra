@@ -128,11 +128,18 @@ impl Controller {
         Self(tx)
     }
 
+    pub fn poll(&mut self, options: &mut Options<'_>) {
+        options
+            .midi_faders
+            .poll(&mut options.mix, &mut options.routing, &mut self.0);
+    }
+
     pub fn command(&mut self, options: &mut Options<'_>, line: &str) -> Result<(), &'static str> {
         let parts: Vec<_> = line.split_whitespace().take(5).collect();
         let (from, to, value) = match parts.as_slice() {
             ["mix"] => {
                 options.mix.show(&options.routing);
+                options.midi_faders.show(&options.mix);
                 return Ok(());
             }
             ["master", bus, value] => (None, *bus, *value),
@@ -157,6 +164,9 @@ impl Controller {
             .map_err(|_| "Mixer busy. Change skipped, try again.")?;
         *change = update;
         *level = next;
+        if !matches!(value, "mute" | "unmute") {
+            options.midi_faders.edited(&options.mix, index);
+        }
         if let Some(from) = from {
             println!("{from} → {to} · {next}");
         } else {

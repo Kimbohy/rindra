@@ -144,7 +144,10 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             return Err("No VST3 instrument could start. Main stays silent.".into());
         }
     }
-    let (mut inputs, readers) = Inputs::open(options.ids)?;
+    let (mut inputs, readers) = Inputs::open_with(options.ids, |index, writer| {
+        options.midi_faders.connect(index, writer);
+    })?;
+    options.midi_faders.show(&options.mix);
     let controls = Arc::new(Controls::default());
     let mut player = if layers.is_empty() {
         Player::new(rate, readers, controls.clone(), playback)?
@@ -192,6 +195,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             return Err("Live render failed or callback exceeded the prepared size. Try a larger --frames value.".into());
         }
         inputs.poll()?;
+        faders.poll(&mut options);
         if let Some(session) = &mut capture {
             session.poll();
         }

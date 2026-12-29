@@ -1,6 +1,11 @@
 //! Immutable rack snapshots. No hardware identifiers, paths or live MIDI.
 //! A saved document cannot direct the host to load a particular executable.
-use super::{mix::Mix, options::Spec, response::Response, sustain::Sustain};
+use super::{
+    mix::{MainFader, MidiFaders, Mix},
+    options::Spec,
+    response::Response,
+    sustain::Sustain,
+};
 use crate::plugins::live::{Plugin, Snapshot};
 use rindra_core::Transpose;
 use rindra_protocol::{Class, MAX_STATE, valid_id};
@@ -13,7 +18,7 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
-const VERSION: i32 = 6;
+const VERSION: i32 = 7;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -33,6 +38,7 @@ struct Layer {
     transpose: Option<String>,
     // Save the route only. A physical pedal may be down during capture.
     sustain: Option<Sustain>,
+    main_fader: Option<MainFader>,
     class: Class,
     captured_at: u64,
     state: [u8; 32],
@@ -90,6 +96,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
             response: Some(spec.response),
             transpose: Some(spec.transpose_setting()),
             sustain: Some(spec.sustain),
+            main_fader: Some(spec.main_fader),
             class: snap.class.clone(),
             captured_at: snap.captured_at,
             state,
@@ -121,6 +128,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
                 || a.response != b.response
                 || a.transpose != b.transpose
                 || a.sustain != b.sustain
+                || a.main_fader != b.main_fader
                 || a.plugin.snapshot != b.plugin.snapshot
         })
     {
@@ -193,6 +201,11 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             (6..=VERSION, Some(sustain)) => sustain,
             _ => return Err("Pedal settings do not match the rack schema.".into()),
         };
+        let main_fader = match (version, layer.main_fader) {
+            (1..=6, None) => MainFader::Off,
+            (7..=VERSION, Some(fader)) => fader,
+            _ => return Err("Main fader assignment does not match the rack schema.".into()),
+        };
         let bytes = match states.entry(layer.state) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -216,6 +229,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             response,
             transpose,
             sustain,
+            main_fader,
             plugin: Plugin {
                 snapshot: Some(Snapshot {
                     class: layer.class,
@@ -227,6 +241,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
         });
     }
     Spec::input_count(&specs)?;
+    MidiFaders::prepare(&specs, &mix)?;
     Ok((specs, mix))
 }
 
@@ -282,6 +297,7 @@ mod tests {
             },
             transpose: Transpose::Custom(-12),
             sustain: Sustain::default(),
+            main_fader: MainFader::Off,
             plugin: Plugin {
                 path: "private/path.vst3".into(),
                 preset: Some("private/file.vstpreset".into()),
@@ -394,7 +410,8 @@ mod tests {
             "PRAGMA user_version=3",
             "PRAGMA user_version=4",
             "PRAGMA user_version=5",
-            "PRAGMA user_version=7",
+            "PRAGMA user_version=6",
+            "PRAGMA user_version=8",
             "PRAGMA application_id=0",
         ] {
             save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
@@ -461,6 +478,7 @@ mod tests {
                 fields.remove("transpose");
                 fields.remove("response");
                 fields.remove("sustain");
+                fields.remove("main_fader");
             }
             manifest["layers"][0]["gain_db"] = (-13.25).into();
             manifest["layers"][1]["gain_db"] = (-60.0).into();
@@ -535,6 +553,7 @@ mod tests {
             fields.remove("transpose");
             fields.remove("response");
             fields.remove("sustain");
+            fields.remove("main_fader");
         });
         let (layers, restored) = load(&path).unwrap();
         assert_eq!(restored, mix);
@@ -557,6 +576,7 @@ mod tests {
             fields.remove("transpose");
             fields.remove("response");
             fields.remove("sustain");
+            fields.remove("main_fader");
         });
         let original = std::fs::read(&path).unwrap();
         let (layers, mix) = load(&path).unwrap();
@@ -584,10 +604,9 @@ mod tests {
         });
         assert!(load(&path).is_err());
         rewrite(&path, 4, |manifest| {
-            manifest["layers"][0]
-                .as_object_mut()
-                .unwrap()
-                .remove("sustain");
+            let fields = manifest["layers"][0].as_object_mut().unwrap();
+            fields.remove("sustain");
+            fields.remove("main_fader");
         });
         let original = std::fs::read(&path).unwrap();
         let (layers, mix) = load(&path).unwrap();
@@ -616,7 +635,12 @@ mod tests {
                 .remove("sustain");
         });
         assert!(load(&path).is_err());
-        rewrite(&path, 5, |_| {});
+        rewrite(&path, 5, |manifest| {
+            manifest["layers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("main_fader");
+        });
         let original = std::fs::read(&path).unwrap();
         let (layers, mix) = load(&path).unwrap();
         assert_eq!(layers[0].sustain, Sustain::default());
@@ -625,6 +649,144 @@ mod tests {
         assert_eq!(restored[0].sustain, Sustain::default());
         assert_eq!(restored[0].response, fixture().response);
         assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn schema_six_has_no_midi_faders_and_keeps_its_pedal_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pedal.rindra");
+        let mut layer = fixture();
+        layer.sustain.entry = Entry::Next;
+        save(&path, &[layer], &Mix::stereo([-9.5])).unwrap();
+        rewrite(&path, VERSION, |manifest| {
+            manifest["layers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("main_fader");
+        });
+        assert!(load(&path).is_err());
+        rewrite(&path, 6, |_| {});
+        let original = std::fs::read(&path).unwrap();
+        let (layers, mix) = load(&path).unwrap();
+        assert_eq!(layers[0].main_fader, MainFader::Off);
+        assert_eq!(layers[0].sustain.entry, Entry::Next);
+        let copy = dir.path().join("copy.rindra");
+        save(&copy, &layers, &mix).unwrap();
+        assert_eq!(load(&copy).unwrap().0[0].main_fader, MainFader::Off);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn saved_faders_validate_sources_ranges_and_targets_before_plugin_discovery() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fader.rindra");
+        let mut layer = fixture();
+        layer.main_fader = MainFader::Pickup {
+            input: 0,
+            channel: 1,
+            cc: 21,
+            from_db: 0.0,
+            to_db: -24.0,
+        };
+        let valid = serde_json::to_value(layer.main_fader).unwrap();
+        save(&path, &[layer], &Mix::stereo([-9.5])).unwrap();
+        for (key, value) in [
+            ("input", json!(usize::MAX)),
+            ("input", json!(2)),
+            ("channel", json!(17)),
+            ("cc", json!(64)),
+            ("cc", json!(127)),
+            ("from_db", json!(-24)),
+            ("to_db", json!(-70)),
+            ("position", json!(65)),
+        ] {
+            rewrite(&path, VERSION, |manifest| {
+                let mapping = &mut manifest["layers"][0]["main_fader"];
+                *mapping = valid.clone();
+                mapping["pickup"][key] = value.clone();
+            });
+            assert!(load(&path).is_err(), "{key} = {value}");
+        }
+        rewrite(&path, VERSION, |manifest| {
+            manifest["layers"][0]["main_fader"] = valid;
+            manifest["mix"]["sends"].as_array_mut().unwrap().remove(0);
+        });
+        assert!(
+            load(&path)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("direct Main send")
+        );
+    }
+
+    #[test]
+    fn save_keeps_accepted_main_levels_and_mappings_but_rearms_pickup_on_open() {
+        use crate::audio::play::{
+            Player,
+            mix::{Controller, Setup},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("linked.rindra");
+        let args: Vec<_> = "keys surface --vst3 piano --gain -18 --main-fader 2 1 21 -24 0 \
+            --vst3 pad --gain -14 --main-fader 2 1 21 0 -24"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let mut options = Options::parse(&args).unwrap();
+        for layer in &mut options.layers {
+            layer.plugin = fixture().plugin;
+        }
+        let (_keys, notes) = crate::midi::pipe();
+        let (mut surface, reader) = crate::midi::pipe();
+        options.midi_faders.connect(1, &mut surface);
+        let mut player = Player::new(
+            48000,
+            vec![notes, reader],
+            Arc::default(),
+            options.routing.bind(2).unwrap(),
+        )
+        .unwrap();
+        let mut mixer = Controller::attach(&mut player);
+        let send = |port: &mut crate::midi::Writer, values: &[u8]| {
+            for value in values {
+                port.capture(std::time::Instant::now(), &[0xb0, 21, *value]);
+            }
+        };
+        send(&mut surface, &[105, 71, 32, 0]);
+        mixer.poll(&mut options);
+        let mut expected = Mix::stereo([-18.0, -14.0]);
+        expected.configure(Setup::Send("1", "main", "-24")).unwrap();
+        expected.configure(Setup::Send("2", "main", "0")).unwrap();
+        assert_eq!(options.mix, expected);
+        // Save before the render block. Later accepted moves must stay live only.
+        let mut writer = Writer::default();
+        writer.start(path.clone(), &options.layers, &options.mix);
+        send(&mut surface, &[127]);
+        mixer.poll(&mut options);
+        assert_ne!(options.mix, expected);
+        drop(writer);
+
+        let args = [
+            "new-keys".into(),
+            "new-surface".into(),
+            "--rack".into(),
+            path.display().to_string(),
+        ];
+        let mut reopened = Options::parse(&args).unwrap();
+        assert_eq!(reopened.mix, expected);
+        for (before, after) in options.layers.iter().zip(&reopened.layers) {
+            assert_eq!(before.main_fader, after.main_fader);
+        }
+        let (mut fresh, _reader) = crate::midi::pipe();
+        reopened.midi_faders.connect(1, &mut fresh);
+        send(&mut fresh, &[127, 110]);
+        mixer.poll(&mut reopened);
+        assert_eq!(reopened.mix, expected);
+        send(&mut fresh, &[0, 127]);
+        mixer.poll(&mut reopened);
+        assert_eq!(reopened.mix, options.mix);
     }
 
     #[test]
