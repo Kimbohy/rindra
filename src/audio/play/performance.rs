@@ -35,6 +35,14 @@ fn private_vst3_performance() {
             &b,
             "--frames",
             &frames,
+            "--scene",
+            "1,2,3",
+            "--scene",
+            "2,3",
+            "--scene",
+            "1,2",
+            "--scene",
+            "3",
             "--vst3",
             &vst,
             "--gain",
@@ -180,6 +188,9 @@ fn private_vst3_performance() {
     ] {
         expected.configure(edit).unwrap();
     }
+    expected
+        .define_scenes(&["1,2,3", "2,3", "1,2", "3"], 3)
+        .unwrap();
     assert_eq!(mix, expected);
 
     let mut child = Command::new(binary)
@@ -273,11 +284,6 @@ fn private_vst3_performance() {
     second.send(&[0x90, 72, 1]).unwrap(); // Fixed still sends 110 after retry
     pause(350);
     writeln!(console, "panic").unwrap();
-    std::fs::write(
-        std::env::var("RINDRA_TEST_MARKER").unwrap(),
-        attack.to_string(),
-    )
-    .unwrap();
     pause(300);
     first.send(&[0x90, 64, 90]).unwrap(); // global +5 plays A4 at velocity 37
     pause(350);
@@ -343,6 +349,50 @@ fn private_vst3_performance() {
         second.send(&[0xb0, 21, position]).unwrap();
     }
     strike();
+
+    // The departing layer keeps its held F4 (+5). A second C4 should be
+    // silent while scene 2 has only the recovered instrument available.
+    writeln!(console, "send 1 main -18").unwrap();
+    wait_for(&mut lines, "1 → main · -18 dB");
+    writeln!(console, "learn 1").unwrap();
+    wait_for(&mut lines, "MIDI Learn armed · 1");
+    let departing = start.elapsed().as_millis();
+    first.send(&[0x90, 60, 110]).unwrap();
+    pause(250);
+    writeln!(console, "scene 2").unwrap();
+    wait_for(&mut lines, "MIDI Learn cancelled on scene change");
+    wait_for(&mut lines, "Scene 2 selected · 1 of 2 active");
+    pause(350);
+    first.send(&[0x80, 60, 0]).unwrap();
+    pause(300);
+    first.send(&[0x90, 60, 110]).unwrap();
+    pause(300);
+    first.send(&[0x80, 60, 0]).unwrap();
+    pause(100);
+
+    // Keep the shared worker sounding G4 through the next switch. Queue a
+    // listing behind an unavailable scene and check which one stayed active.
+    let shared = start.elapsed().as_millis();
+    second.send(&[0x90, 72, 110]).unwrap();
+    pause(250);
+    writeln!(console, "scene 3").unwrap();
+    wait_for(&mut lines, "Scene 3 selected · 2 of 2 active");
+    pause(350);
+    second.send(&[0x80, 72, 0]).unwrap();
+    writeln!(console, "scene 4").unwrap();
+    writeln!(console, "scenes").unwrap();
+    wait_for(&mut lines, "Scene 3 · instruments 1,2 · selected");
+    pause(300);
+    let returning = start.elapsed().as_millis();
+    first.send(&[0x90, 60, 110]).unwrap();
+    pause(350);
+    first.send(&[0x80, 60, 0]).unwrap();
+    pause(250);
+    std::fs::write(
+        std::env::var("RINDRA_TEST_MARKER").unwrap(),
+        format!("{attack} {departing} {shared} {returning}"),
+    )
+    .unwrap();
     writeln!(console, "quit").unwrap();
     for line in lines {
         println!("{}", line.unwrap());

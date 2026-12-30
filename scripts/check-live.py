@@ -56,7 +56,7 @@ def check_pitch(ms, note, expected, frequencies):
 
 # One instrument, all three, one frozen, then one killed. A missing worker
 # interval at 128 frames is long enough to detect even inside a loud note.
-attack = int(Path(sys.argv[2]).read_text())
+attack, departing, shared_note, returning = map(int, Path(sys.argv[2]).read_text().split())
 hold = section(50, attack + 300)
 longest = 0
 frame = frame_at(50)
@@ -138,3 +138,17 @@ if any(abs(r / target - 1) > 0.05 for r, target in zip(learn, expected)):
     sys.exit(f"Unexpected MIDI Learn levels: {learn}")
 print("PASS MIDI Learn · relative peaks during preview, after cancel and after Pickup",
       [round(r, 4) for r in learn])
+
+# Compare both sides of each change and look for a missing audio block
+# across the boundary. The shared layer reaches Main via the quieter group.
+for ms, hz, name in [(departing, 349.23, "departing F4"), (shared_note, 392, "shared G4")]:
+    levels = [spectrum(ms + offset)(hz) for offset in (40, 360)]
+    if min(levels) < 0.0025:
+        sys.exit(f"Lost {name} across scene change at {ms} ms · levels {levels}")
+    for quiet, run in groupby(section(ms + 40, ms + 540), lambda x: abs(x) < 1e-7):
+        if quiet and sum(1 for _ in run) >= 128:
+            sys.exit(f"Gap in {name} across scene change")
+    print(f"PASS {name} across scene change · levels {[round(v, 5) for v in levels]}")
+if max(map(abs, section(departing + 970, departing + 1150))) > 1e-5:
+    sys.exit("Departing instrument did not release or played a fresh note in scene 2")
+check_pitch(returning + 60, "fresh C4 after unavailable scene", 261.63, range(250, 361))
