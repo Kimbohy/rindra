@@ -45,6 +45,8 @@ At 90, sustain both sounds and release the key. Stop the strings worker. The pia
 
 ## Development order
 
+For current implementation priorities follow the [handoff](../HANDOFF.md#player-progress-and-next-step). The [AI-assisted setup plan](ai-control.md#development-order) adds shared inspection and a read-only MCP adapter before further editor work. Test the manual session above and the assisted path independently. The manual session must work with assistance disabled.
+
 Use the [technology decisions](implementation-baseline.md), [build checks](build-and-release.md) and [engine test sequence](engine-tests.md) for the first milestone.
 
 | Milestone | What it adds | Evidence to collect |

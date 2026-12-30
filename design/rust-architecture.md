@@ -22,6 +22,8 @@ A layer routes notes to an instance. Two scenes can reuse one prepared piano. Th
 
 ## How a note reaches Main
 
+The [shared control API](ai-control.md#how-to-develop-a-control) sits on the session controller. The CLI, future desktop interface and optional MCP adapter consume typed snapshots. Keep the adapter in a separate process with its own lifetime. Closing a client's standard input must never close the player's console. Keep protocol and model dependencies out of the engine and workers.
+
 1. **Prepare.** The session controller resolves local devices and plugin identities, validates the project, starts workers and restores their state. Publish a complete routing plan at a block boundary. Keep outgoing destinations alive for releases. Free retired plans outside the audio callback.
 2. **Capture.** Each MIDI input writes to its own bounded queue. Convert timestamps to a common sample timeline. On a press, store the original input generation, channel, key and press number with each actual destination, transposed pitch and worker generation. A later release uses that record, including when the pedal is down.
 3. **Render.** For a requested interval, send ordered events with offsets within the interval to each worker. Use preallocated shared audio buffers and a bounded event channel. Workers run in parallel. Put editor commands, loading, state capture and restart on a separate control channel. Respect the plugin's thread requirements inside its worker.
