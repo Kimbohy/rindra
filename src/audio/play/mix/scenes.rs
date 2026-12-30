@@ -1,5 +1,5 @@
-//! Scenes share prepared instruments. Only membership and direct Main levels
-//! vary here. All indexing inside the rack is zero-based.
+//! Scenes share prepared instruments. The saved levels stay separate from
+//! edits remembered for the show. Rack indices are zero-based.
 use super::{Change, Level, MidiFaders, Mix, Routing, Send};
 use crate::audio::play::options::Options;
 use rindra_core::Engine;
@@ -11,6 +11,12 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Part {
     instrument: usize,
     main: Option<Level>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Remembered {
+    pub main: Option<Vec<Part>>,
+    pub transpose: Option<i8>,
 }
 
 fn direct(sends: &[Send], instrument: usize) -> Option<usize> {
@@ -47,11 +53,13 @@ impl Mix {
             scenes.push(parts);
         }
         self.scenes = scenes;
+        self.reset_preferences();
         Ok(())
     }
 
     // An empty list represents an ordinary rack without explicit scenes.
     pub(super) fn scene_masks(&self, instruments: usize) -> Result<Vec<u16>, &'static str> {
+        self.validate_settings()?;
         if !(1..=u16::BITS as usize).contains(&instruments) {
             return Err("Choose 1 to 16 instruments.");
         }
@@ -104,32 +112,58 @@ impl Mix {
         }
     }
 
-    fn remember(&mut self) {
-        if let Some(scene) = self.scenes.get_mut(self.current) {
-            for part in scene {
-                part.main = direct(&self.sends, part.instrument).map(|i| self.sends[i].level);
-            }
+    fn active_levels(&self) -> Vec<Part> {
+        let mut parts = self.scenes[self.current].clone();
+        for part in &mut parts {
+            part.main = direct(&self.sends, part.instrument).map(|i| self.sends[i].level);
         }
+        parts
     }
 
-    fn recall(&mut self, index: usize) {
-        self.current = index;
-        for part in &self.scenes[index] {
-            if let Some(level) = part.main {
-                let send = direct(&self.sends, part.instrument).expect("validated scene send");
-                self.sends[send].level = level;
-            }
-        }
+    fn remember(&mut self, transpose: i8) {
+        let prefs = self.preferences(self.current);
+        let memory = Remembered {
+            main: prefs.remember_main.then(|| self.active_levels()),
+            transpose: prefs.remember_transpose.then_some(transpose),
+        };
+        self.memory.insert(self.current, memory);
     }
 
-    // A save remembers the active scene's edits, but always opens scene 1.
+    fn incoming_transpose(&self, index: usize) -> i8 {
+        self.memory
+            .get(&index)
+            .and_then(|m| m.transpose)
+            .unwrap_or_else(|| self.starting_transpose(index))
+    }
+
+    // Explicit saves include the active edits even when Main recall is off.
+    // Temporary shifts never travel with the rack.
     pub fn snapshot(&self) -> Self {
         let mut copy = self.clone();
         if copy.has_scenes() {
-            copy.remember();
-            copy.recall(0);
+            for (index, memory) in std::mem::take(&mut copy.memory) {
+                if let Some(parts) = memory.main {
+                    copy.scenes[index] = parts;
+                }
+            }
+            copy.scenes[self.current] = self.active_levels();
+            // Use the first scene containing each instrument for its rack
+            // send. A fading tail may still carry a discarded live edit.
+            for part in copy.scenes.iter().rev().flatten() {
+                if let Some(level) = part.main {
+                    let send = direct(&copy.sends, part.instrument).expect("validated scene send");
+                    copy.sends[send].level = level;
+                }
+            }
+            copy.current = 0;
         }
         copy
+    }
+
+    pub fn accept_saved_levels(&mut self, snapshot: Self) {
+        // Only advance the saved Main levels. The show can have moved on
+        // while the file was being written.
+        self.scenes = snapshot.scenes;
     }
 }
 
@@ -137,32 +171,52 @@ impl Mix {
 // the audio thread's decision. The callback never waits for either queue.
 pub(super) struct Switches {
     requests: Producer<Recall>,
-    replies: Consumer<(usize, u16)>,
+    replies: Consumer<Reply>,
     pub pending: bool,
 }
 
 pub(super) struct Port {
     requests: Consumer<Recall>,
-    replies: Producer<(usize, u16)>,
+    replies: Producer<Reply>,
+}
+
+struct Reply {
+    index: usize,
+    ready: u16,
+    previous_transpose: i8,
 }
 
 pub(in crate::audio::play) struct Recall {
     pub index: usize,
     pub mask: u16,
+    pub transpose: i8,
     changes: [Option<Change>; 16],
 }
 
 impl Mix {
     fn main_levels(&self, index: usize) -> impl Iterator<Item = (usize, Level)> + '_ {
-        self.scenes[index]
+        self.memory
+            .get(&index)
+            .and_then(|m| m.main.as_ref())
+            .unwrap_or(&self.scenes[index])
             .iter()
             .filter_map(|part| Some((direct(&self.sends, part.instrument)?, part.main?)))
     }
 
-    fn switch(&mut self, index: usize, routing: &mut Routing, faders: &mut MidiFaders) {
-        self.remember();
-        self.recall(index);
-        for (i, level) in self.main_levels(index) {
+    fn switch(
+        &mut self,
+        index: usize,
+        previous_transpose: i8,
+        routing: &mut Routing,
+        faders: &mut MidiFaders,
+    ) {
+        self.remember(previous_transpose);
+        self.current = index;
+        let remembered = self.memory.remove(&index).and_then(|m| m.main);
+        for part in remembered.as_ref().unwrap_or(&self.scenes[index]) {
+            let Some(level) = part.main else { continue };
+            let i = direct(&self.sends, part.instrument).expect("validated scene send");
+            self.sends[i].level = level;
             let change = &mut routing.changes[self.buses.len() + i];
             change.gain = level.linear().expect("validated Main gain");
             change.muted = level.muted;
@@ -177,7 +231,12 @@ impl Mix {
             } else {
                 ""
             };
-            println!("Scene {} · instruments {}{marker}", i + 1, numbers(mask));
+            println!(
+                "Scene {} · instruments {}{marker} · {}",
+                i + 1,
+                numbers(mask),
+                self.describe_settings(i)
+            );
         }
     }
 }
@@ -209,12 +268,7 @@ impl Switches {
 
     pub fn request(&mut self, options: &Options<'_>, number: &str) -> Result<(), &'static str> {
         let mix = &options.mix;
-        let number = number
-            .parse::<usize>()
-            .ok()
-            .filter(|n| (1..=options.routing.scene_masks.len()).contains(n))
-            .ok_or("Choose a scene number from scenes.")?;
-        let index = number - 1;
+        let index = mix.scene_index(number)?;
         if index == mix.current {
             println!("Scene {number} already selected.");
             return Ok(());
@@ -232,6 +286,7 @@ impl Switches {
             .push(Recall {
                 index,
                 mask,
+                transpose: mix.incoming_transpose(index),
                 changes,
             })
             .map_err(|_| "Scene change busy.")?;
@@ -240,7 +295,12 @@ impl Switches {
     }
 
     pub fn poll(&mut self, options: &mut Options<'_>) {
-        let Ok((index, ready)) = self.replies.pop() else {
+        let Ok(Reply {
+            index,
+            ready,
+            previous_transpose,
+        }) = self.replies.pop()
+        else {
             return;
         };
         self.pending = false;
@@ -253,11 +313,15 @@ impl Switches {
             );
             return;
         }
-        options
-            .mix
-            .switch(index, &mut options.routing, &mut options.midi_faders);
+        let transpose = options.mix.incoming_transpose(index);
+        options.mix.switch(
+            index,
+            previous_transpose,
+            &mut options.routing,
+            &mut options.midi_faders,
+        );
         println!(
-            "Scene {number} selected · {} of {} active · transpose 0",
+            "Scene {number} selected · {} of {} active · transpose {transpose}",
             (ready & mask).count_ones(),
             mask.count_ones()
         );
@@ -279,6 +343,7 @@ impl Port {
         &mut self,
         recall: Recall,
         ready: u16,
+        previous_transpose: i8,
         engine: &mut Engine,
     ) -> Result<(), &'static str> {
         let accepted = engine.scene() == Some(recall.index);
@@ -290,7 +355,11 @@ impl Port {
             }
         }
         self.replies
-            .push((recall.index, if accepted { ready } else { 0 }))
+            .push(Reply {
+                index: recall.index,
+                ready: if accepted { ready } else { 0 },
+                previous_transpose,
+            })
             .map_err(|_| "Missing scene reply slot.")
     }
 }

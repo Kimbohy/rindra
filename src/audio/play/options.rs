@@ -143,6 +143,8 @@ impl<'a> Options<'a> {
         let mut pairs = Vec::new();
         let mut setup = Vec::new();
         let mut scenes = Vec::new();
+        let mut global_start = None;
+        let mut scene_settings = Vec::new();
         while let Some((flag, tail)) = rest.split_first() {
             let Some((value, tail)) = tail.split_first() else {
                 return Err(format!("Missing value for {flag}"));
@@ -163,6 +165,14 @@ impl<'a> Options<'a> {
                 }
                 "--controller" if controller.is_none() => controller = Some(position(value)?),
                 "--scene" => scenes.push(value.as_str()),
+                "--start-transpose" if global_start.is_none() => global_start = Some(value),
+                "--scene-setting" => {
+                    let [key, setting, tail @ ..] = rest else {
+                        return Err("Use --scene-setting N SETTING VALUE.".into());
+                    };
+                    rest = tail;
+                    scene_settings.push((value, key, setting));
+                }
                 "--plugins" => roots.push(PathBuf::from(value)),
                 "--mix" if listen.is_none() => listen = Some(value.as_str()),
                 "--return"
@@ -364,6 +374,12 @@ impl<'a> Options<'a> {
             layers.len()
         };
         mix.define_scenes(&scenes, instruments)?;
+        if let Some(value) = global_start {
+            mix.set_global_start(value)?;
+        }
+        for (number, key, value) in scene_settings {
+            mix.set_scene(number, key, value)?;
+        }
         let routing = mix.resolve(instruments, &pairs)?;
         let midi_faders = MidiFaders::prepare(&layers, &mix, instruments)?;
         if capture_pair.is_some() && capture_id.is_none() {
@@ -619,6 +635,18 @@ mod tests {
             "a b --vst3 A.vst3 --pedal 2 --controller 2",
             "a b c --vst3 A.vst3 --controller 3",
             "a --vst3 B.vst3 --input 2",
+            "a --start-transpose 49",
+            "a --start-transpose -49",
+            "a --start-transpose 1 --start-transpose 2",
+            "a --scene-setting 1 start",
+            "a --scene-setting 0 remember-main on",
+            "a --scene-setting 2 remember-transpose off",
+            "a --scene-setting 1 remember-main yes",
+            "a --scene-setting 1 remember-transpose 0",
+            "a --scene-setting 1 start -49",
+            "a --scene-setting 1 start +49",
+            "a --scene-setting 1 start default",
+            "a --scene-setting 1 unknown off",
             "a --scene",
             "a --scene 0",
             "a --scene 2",

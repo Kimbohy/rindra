@@ -12,14 +12,15 @@ use rindra_protocol::{Class, MAX_STATE, valid_id};
 use rusqlite::{Connection, OpenFlags, limits::Limit, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
 const SINGLE_SCENE: i32 = 7;
-const VERSION: i32 = 8;
+const WITH_SCENES: i32 = 8;
+const VERSION: i32 = 9;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -53,7 +54,17 @@ struct Manifest {
     mix: Option<Mix>,
 }
 
-pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
+fn schema(mix: &Mix) -> i32 {
+    if mix.has_settings() {
+        VERSION
+    } else if mix.has_scenes() {
+        WITH_SCENES
+    } else {
+        SINGLE_SCENE
+    }
+}
+
+pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<Mix> {
     if !path
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("rindra"))
@@ -71,12 +82,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;")?;
     let tx = db.transaction()?;
     tx.pragma_update(None, "application_id", APP)?;
-    let version = if mix.has_scenes() {
-        VERSION
-    } else {
-        SINGLE_SCENE
-    };
-    tx.pragma_update(None, "user_version", version)?;
+    tx.pragma_update(None, "user_version", schema(mix))?;
     tx.execute_batch(
         "CREATE TABLE rack(id INTEGER PRIMARY KEY CHECK(id=1), manifest BLOB NOT NULL, hash BLOB NOT NULL) STRICT;
          CREATE TABLE patches(hash BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT;",
@@ -126,7 +132,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
     // Reopen the closed database before publication. Never replace a file
     // another process created during verification.
     let (restored, saved_mix) = load(tmp.path())?;
-    if Some(saved_mix) != manifest.mix
+    if Some(&saved_mix) != manifest.mix.as_ref()
         || restored.len() != specs.len()
         || restored.iter().zip(specs).any(|(a, b)| {
             a.input != b.input
@@ -142,7 +148,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
         return Err("Rack verification failed.".into());
     }
     tmp.persist_noclobber(path)?;
-    Ok(())
+    Ok(saved_mix)
 }
 
 pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
@@ -180,8 +186,9 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
         (2..=VERSION, Some(mix)) if rack.layers.iter().all(|layer| layer.gain_db.is_none()) => mix,
         _ => return Err("Rack mixer does not match the schema version.".into()),
     };
-    if mix.has_scenes() != (version >= 8) {
-        return Err("Scene list does not match the rack schema.".into());
+    // Schemas 1–6 import into the same single-scene mix as schema 7.
+    if schema(&mix) != version.max(SINGLE_SCENE) {
+        return Err("Scene list or settings do not match the rack schema.".into());
     }
     mix.resolve(rack.layers.len(), &[])?;
     let mut specs = vec![];
@@ -255,13 +262,18 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
     Ok((specs, mix))
 }
 
+struct SavedRack {
+    path: PathBuf,
+    mix: Mix,
+}
+
 /// Only one write at a time. Drain an accepted save on shutdown.
 #[derive(Default)]
-pub(super) struct Writer(Option<std::thread::JoinHandle<()>>);
+pub(super) struct Writer(Option<std::thread::JoinHandle<Option<SavedRack>>>);
 
 impl Writer {
-    pub fn start(&mut self, path: std::path::PathBuf, layers: &[Spec], mix: &Mix) {
-        if self.0.as_ref().is_some_and(|job| !job.is_finished()) {
+    pub fn start(&mut self, path: PathBuf, layers: &[Spec], mix: &Mix) {
+        if self.0.is_some() {
             eprintln!("A save is still running. Try again when it finishes.");
             return;
         }
@@ -270,25 +282,50 @@ impl Writer {
         match std::thread::Builder::new()
             .name("Rindra save".into())
             .spawn(move || match save(&path, &specs, &mix) {
-                Ok(()) => println!("Saved rack · {}", path.display()),
-                Err(e) => eprintln!("Cannot save {} · {e}", path.display()),
+                Ok(mix) => Some(SavedRack { path, mix }),
+                Err(e) => {
+                    eprintln!("Cannot save {} · {e}", path.display());
+                    None
+                }
             }) {
             Ok(job) => self.0 = Some(job),
             Err(e) => eprintln!("Cannot start save · {e}"),
+        }
+    }
+
+    pub fn poll(&mut self, mix: &mut Mix) {
+        if self.0.as_ref().is_some_and(|job| job.is_finished())
+            && let Some(saved) = self.finish()
+        {
+            mix.accept_saved_levels(saved);
+        }
+    }
+
+    fn finish(&mut self) -> Option<Mix> {
+        match self.0.take()?.join() {
+            Ok(Some(SavedRack { path, mix })) => {
+                println!("Saved rack · {}", path.display());
+                Some(mix)
+            }
+            Ok(None) => None,
+            Err(_) => {
+                eprintln!("Rack writer stopped unexpectedly.");
+                None
+            }
         }
     }
 }
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        if let Some(job) = self.0.take() {
-            let _ = job.join();
-        }
+        self.finish();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    mod recall;
+
     use super::super::{
         options::Options,
         sustain::{Entry, PedalSource},
@@ -422,6 +459,8 @@ mod tests {
             "PRAGMA user_version=5",
             "PRAGMA user_version=6",
             "PRAGMA user_version=8",
+            "PRAGMA user_version=9",
+            "PRAGMA user_version=10",
             "PRAGMA application_id=0",
         ] {
             save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
@@ -556,10 +595,12 @@ mod tests {
             json!([[part], [{"instrument":0,"main":{"db":4.0,"muted":false}}]]),
             json!([[{"instrument":0,"main":{"db":-12.0,"muted":false}}]]),
         ] {
-            rewrite(&path, VERSION, |manifest| manifest["mix"]["scenes"] = bad);
+            rewrite(&path, WITH_SCENES, |manifest| {
+                manifest["mix"]["scenes"] = bad
+            });
             assert!(load(&path).is_err());
         }
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, WITH_SCENES, |manifest| {
             manifest["mix"]["scenes"] = json!([[part]]);
             manifest["mix"]["current"] = json!(1);
         });

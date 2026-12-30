@@ -2,6 +2,7 @@
 mod controls;
 mod faders;
 mod scenes;
+mod settings;
 
 use crate::audio::stream::Pair;
 pub(super) use controls::{Controller, Port, Setup};
@@ -18,6 +19,10 @@ pub(super) struct Mix {
     sends: Vec<Send>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scenes: Vec<Vec<scenes::Part>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<settings::Settings>,
+    #[serde(skip)]
+    memory: BTreeMap<usize, scenes::Remembered>,
     #[serde(skip)]
     current: usize,
 }
@@ -65,6 +70,7 @@ impl Level {
 pub(super) struct Routing {
     plan: MixPlan,
     pub scene_masks: Vec<u16>,
+    pub opening_transpose: i8,
     pub outputs: Vec<Assignment>,
     changes: Vec<Change>,
 }
@@ -154,6 +160,8 @@ impl Mix {
             buses,
             sends,
             scenes: Vec::new(),
+            settings: None,
+            memory: BTreeMap::new(),
             current: 0,
         }
     }
@@ -246,6 +254,7 @@ impl Mix {
         Ok(Routing {
             plan,
             scene_masks: self.scene_masks(instruments)?,
+            opening_transpose: self.starting_transpose(0),
             outputs,
             changes,
         })

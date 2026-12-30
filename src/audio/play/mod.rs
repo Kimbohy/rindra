@@ -205,6 +205,10 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         }
         inputs.poll()?;
         faders.poll(&mut options);
+        // Keep the saved levels stable between a recall request and its reply.
+        if !faders.switching() {
+            writer.poll(&mut options.mix);
+        }
         if let Some(session) = &mut capture {
             session.poll();
         }
@@ -353,6 +357,9 @@ impl Player {
                 layers.push(layer);
             }
         }
+        controls
+            .transpose
+            .store(playback.routing.opening_transpose, Ordering::Release);
         let scene_masks = &playback.routing.scene_masks;
         let scenes = scene_masks
             .iter()
@@ -424,7 +431,7 @@ impl Player {
         mask
     }
 
-    fn collect(&mut self, now: Instant, frames: usize, scene: Option<&mix::Recall>) -> u16 {
+    fn collect(&mut self, now: Instant, frames: usize, scene: Option<&mix::Recall>) -> (u16, i8) {
         let start = self.engine.sample();
         self.events.clear();
         if self.controls.panic.swap(false, Ordering::AcqRel) {
@@ -437,6 +444,8 @@ impl Player {
             }
         }
         let mut ready = 0;
+        let previous_transpose = self.controls.transpose.load(Ordering::Acquire);
+        let mut shift = previous_transpose;
         if scene.is_some() || self.engine.scene().is_none() {
             ready = self.ready_mask();
             // Keep the core's initial selection if the very first callback
@@ -449,12 +458,12 @@ impl Player {
                     sample: start,
                     command: Command::Scene(index),
                 });
-                if request.is_some_and(|r| ready & r.mask != 0) {
-                    self.controls.transpose.store(0, Ordering::Release);
+                if let Some(recall) = request.filter(|r| ready & r.mask != 0) {
+                    shift = recall.transpose;
+                    self.controls.transpose.store(shift, Ordering::Release);
                 }
             }
         }
-        let shift = self.controls.transpose.load(Ordering::Acquire);
         if shift != self.engine.transpose() {
             self.events.push(Timed {
                 sample: start,
@@ -500,7 +509,7 @@ impl Player {
                 command: input.connection.midi(event.channel, event.message),
             });
         }
-        ready
+        (ready, previous_transpose)
     }
 
     fn block(&mut self, now: Instant, frames: usize) -> Result<(), &'static str> {
@@ -509,13 +518,15 @@ impl Player {
             Some(faders) => faders.apply(&mut self.engine)?,
             None => None,
         };
-        let ready = self.collect(now, frames, recall.as_ref());
+        let (ready, previous_transpose) = self.collect(now, frames, recall.as_ref());
         self.engine.process(frames as u32, &self.events)?;
         if let Some(recall) = recall {
-            self.faders
-                .as_mut()
-                .unwrap()
-                .finish(recall, ready, &mut self.engine)?;
+            self.faders.as_mut().unwrap().finish(
+                recall,
+                ready,
+                previous_transpose,
+                &mut self.engine,
+            )?;
         }
         // An input may supply only a pedal, with no instrument of its own.
         for keyboard in &self.keyboards {

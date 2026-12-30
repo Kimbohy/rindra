@@ -170,7 +170,14 @@ impl Controller {
                 return Ok(());
             }
             ["scene", number] => return self.scenes.request(options, number),
-            ["scene" | "scenes", ..] => return Err("Use scenes or scene N."),
+            ["scene", number, key, value] => {
+                options.mix.set_scene(number, key, value)?;
+                options.mix.show_scenes(&options.routing);
+                return Ok(());
+            }
+            ["scene" | "scenes", ..] => {
+                return Err("Use scenes, scene N or scene N SETTING VALUE.");
+            }
             ["learn", args @ ..] => {
                 return options
                     .midi_faders
@@ -220,9 +227,11 @@ impl Port {
         &mut self,
         recall: scenes::Recall,
         ready: u16,
+        previous_transpose: i8,
         engine: &mut Engine,
     ) -> Result<(), &'static str> {
-        self.scenes.finish(recall, ready, engine)
+        self.scenes
+            .finish(recall, ready, previous_transpose, engine)
     }
 
     pub fn apply(&mut self, engine: &mut Engine) -> Result<Option<scenes::Recall>, &'static str> {

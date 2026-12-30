@@ -26,6 +26,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      Optional console · --return AUDIO_ID [--return-pair N] --send return monitor DB");
                 println!("      Assign that monitor to an output. Use retry return after input loss.");
                 println!("      Repeat --scene N[,N...] to select instruments, e.g. --scene 1,3 --scene 2,3.");
+                println!("      Set --start-transpose N (−48 to 48) or --scene-setting N SETTING VALUE.");
+                println!("      Settings · start global|N  remember-main on|off  remember-transpose on|off");
+                println!("      Edit during playback with scene N SETTING VALUE.");
                 println!("      Live · scenes lists selections. Use scene N to switch on the next block.");
                 println!("      Live · mix  send SOURCE BUS DB|mute|unmute  master BUS DB|mute|unmute");
                 println!("      Set initial masters with --master BUS DB|mute|unmute.");

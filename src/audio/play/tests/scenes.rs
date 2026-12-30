@@ -67,7 +67,9 @@ fn held_keys_and_pedal_keep_their_destinations_across_a_scene_boundary() {
 #[test]
 fn failed_selection_preserves_learn_and_transpose_and_partial_selection_cancels_both() {
     let args: Vec<_> = "keys upper --vst3 piano --vst3 organ --vst3 bass --input 2 \
-        --scene 1 --scene 2 --scene 2,3 --scene 3"
+        --scene 1 --scene 2 --scene 2,3 --scene 3 \
+        --scene-setting 1 remember-transpose on --scene-setting 2 start -3 \
+        --scene-setting 4 start +4"
         .split_whitespace()
         .map(String::from)
         .collect();
@@ -82,6 +84,9 @@ fn failed_selection_preserves_learn_and_transpose_and_partial_selection_cancels_
         "scene 5",
         "scene -1",
         "scene 2 3",
+        "scene 1 start 49",
+        "scene 2 remember-main 0",
+        "scene 1 remember-transpose on extra",
     ] {
         assert!(mixer.command(&mut options, command).is_err());
     }
@@ -126,6 +131,11 @@ fn failed_selection_preserves_learn_and_transpose_and_partial_selection_cancels_
     mixer.poll(&mut options);
     assert_eq!(rack.player.engine.scene(), Some(2));
     assert_eq!(rack.player.engine.statistics().rejected_scenes, 2);
+    assert_eq!(rack.player.engine.transpose(), 0);
+    mixer.command(&mut options, "scene 1").unwrap();
+    rack.player.block(Instant::now(), 8).unwrap();
+    mixer.poll(&mut options);
+    assert_eq!(rack.player.engine.transpose(), 5);
 }
 
 #[test]
@@ -210,4 +220,108 @@ fn unavailable_request_on_first_block_keeps_the_opening_scene() {
     assert!(!mixer.switching());
     mixer.command(&mut options, "scene 1").unwrap();
     assert!(!mixer.switching());
+}
+
+#[test]
+fn transpose_recall_uses_the_departing_shift_and_keeps_layer_modes_and_releases() {
+    let args: Vec<_> = "keys --vst3 piano --vst3 organ --layer-transpose off \
+        --vst3 pad --layer-transpose -12 --start-transpose +3 \
+        --scene-setting 1 remember-transpose on --scene 1,2,3 --scene 1,2,3 \
+        --scene-setting 2 start -2"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let mut options = options::Options::parse(&args).unwrap();
+    let mut rack = SimulatedRack::from_options(&mut options, 2);
+    let mut mixer = mix::Controller::attach(&mut rack.player);
+    let at = Instant::now() - Duration::from_secs(1);
+    rack.inputs[0].capture(at, &[0x90, 60, 90]);
+    rack.check(1, [&[on(63)], &[on(60)], &[on(48)]]);
+    // A live command immediately before the switch still belongs to scene 1.
+    rack.player.controls.transpose.store(5, Ordering::Release);
+    mixer.command(&mut options, "scene 2").unwrap();
+    rack.inputs[0].capture(at, &[0x90, 60, 90]);
+    rack.check(1, [&[on(58)], &[on(60)], &[on(48)]]);
+    mixer.poll(&mut options);
+    rack.player.controls.transpose.store(7, Ordering::Release);
+    mixer.command(&mut options, "scene 2 start 0").unwrap();
+    mixer.command(&mut options, "scene 2").unwrap();
+    rack.check(1, [&[], &[], &[]]);
+    assert_eq!(rack.player.engine.transpose(), 7);
+    mixer.command(&mut options, "scene 1").unwrap();
+    rack.inputs[0].capture(at, &[0x80, 60, 0]);
+    rack.inputs[0].capture(at, &[0x90, 60, 90]);
+    rack.check(
+        1,
+        [&[off(63), on(65)], &[off(60), on(60)], &[off(48), on(48)]],
+    );
+    mixer.poll(&mut options);
+    assert_eq!(rack.player.engine.transpose(), 5);
+    mixer.command(&mut options, "scene 2").unwrap();
+    rack.inputs[0].capture(at, &[0x80, 60, 0]);
+    rack.inputs[0].capture(at, &[0x80, 60, 0]);
+    rack.check(
+        1,
+        [
+            &[off(58), off(65)],
+            &[off(60), off(60)],
+            &[off(48), off(48)],
+        ],
+    );
+    mixer.poll(&mut options);
+    assert_eq!(rack.player.engine.held_presses(), 0);
+    assert_eq!(rack.player.engine.transpose(), 0); // fixed zero overrides global +3
+    mixer
+        .command(&mut options, "scene 1 remember-transpose off")
+        .unwrap();
+    mixer
+        .command(&mut options, "scene 1 remember-transpose on")
+        .unwrap();
+    mixer.command(&mut options, "scene 1").unwrap();
+    rack.check(1, [&[], &[], &[]]);
+    mixer.poll(&mut options);
+    assert_eq!(rack.player.engine.transpose(), 3);
+}
+
+#[test]
+fn main_recall_off_restores_saved_gain_and_pickup_only_on_actual_entry() {
+    let args: Vec<_> = "keys --vst3 piano --main-fader 1 1 21 -24 0 \
+        --scene 1 --scene 1 --scene-setting 1 remember-main off \
+        --pair 1 main --pair 2 monitor"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let mut options = options::Options::parse(&args).unwrap();
+    let mut rack = SimulatedRack::from_options(&mut options, 4);
+    let mut mixer = mix::Controller::attach(&mut rack.player);
+    let amp = |db: f32| 0.125 * 10.0_f32.powf(db / 20.0);
+    let mut render = |command: &str, positions: &[u8], expected: f32| {
+        if !command.is_empty() {
+            mixer.command(&mut options, command).unwrap();
+        }
+        for &position in positions {
+            rack.inputs[0].capture(Instant::now(), &[0xb0, 21, position]);
+        }
+        mixer.poll(&mut options);
+        rack.player.block(Instant::now(), 8).unwrap();
+        worker_block(&mut rack.workers[0], 1, 0.125);
+        mixer.poll(&mut options);
+        assert_eq!(rack.player.feeds[0].samples[7], [expected; 2], "{command}");
+        if rack.player.engine.sample() > 8 {
+            assert_eq!(rack.player.feeds[1].samples, [[amp(-18.0); 2]; 8]);
+        }
+    };
+    render("", &[], 0.0);
+    render("", &[50, 20, 0], amp(-24.0));
+    render("send 1 main mute", &[], 0.0);
+    render("scene 1", &[], 0.0);
+    render("scene 2", &[], amp(-18.0));
+    render("send 1 main -6", &[], amp(-6.0));
+    render("scene 1", &[127], amp(-18.0));
+    render("", &[90, 70], amp(-18.0));
+    render("", &[30, 0], amp(-24.0));
+    render("scene 2", &[], amp(-6.0));
+    render("scene 1", &[], amp(-18.0));
+    render("scene 2 remember-main off", &[], amp(-18.0));
+    render("scene 2", &[], amp(-18.0));
 }
