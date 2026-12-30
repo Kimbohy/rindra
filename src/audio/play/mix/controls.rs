@@ -151,11 +151,21 @@ impl Controller {
     }
 
     pub fn poll(&mut self, options: &mut Options<'_>) {
+        let awaiting_reply = self.switching();
         self.scenes.poll(options);
         if !self.switching() {
             options
                 .midi_faders
                 .poll(&mut options.mix, &mut options.routing, &mut self.edits);
+            // Leave the reply poll free for console actions and save completion,
+            // even when a controller sends presses continuously.
+            if !awaiting_reply
+                && let Some(assignment) = options.buttons.take(std::time::Instant::now())
+                && let Some((index, input)) = options.mix.button_destination(assignment)
+                && let Err(error) = self.scenes.request(options, index, Some(input))
+            {
+                eprintln!("{error}");
+            }
         }
     }
 
@@ -169,7 +179,10 @@ impl Controller {
                 options.mix.show_scenes(&options.routing);
                 return Ok(());
             }
-            ["scene", number] => return self.scenes.request(options, number),
+            ["scene", number] => {
+                let index = options.mix.scene_index(number)?;
+                return self.scenes.request(options, index, None);
+            }
             ["scene", number, key, value] => {
                 options.mix.set_scene(number, key, value)?;
                 options.mix.show_scenes(&options.routing);

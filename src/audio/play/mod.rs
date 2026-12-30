@@ -152,6 +152,9 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     }
     let (mut inputs, readers) = Inputs::open_with(options.ids, |index, writer| {
         options.midi_faders.connect(index, writer);
+        options
+            .buttons
+            .connect(index, writer, options.mix.scene_sources());
     })?;
     options.midi_faders.show(&options.mix);
     let controls = Arc::new(Controls::default());
@@ -450,7 +453,12 @@ impl Player {
             ready = self.ready_mask();
             // Keep the core's initial selection if the very first callback
             // gets a request for a scene with no playable instruments.
-            let request = scene.filter(|r| ready & r.mask != 0 || self.engine.scene().is_some());
+            let request = scene
+                .filter(|r| {
+                    r.button_input
+                        .is_none_or(|i| !self.keyboards[i].reader.lost())
+                })
+                .filter(|r| ready & r.mask != 0 || self.engine.scene().is_some());
             let opening =
                 start != 0 && self.engine.scene().is_none() && ready & self.opening_mask != 0;
             if let Some(index) = request.map(|r| r.index).or(opening.then_some(0)) {
@@ -528,7 +536,7 @@ impl Player {
                 &mut self.engine,
             )?;
         }
-        // An input may supply only a pedal, with no instrument of its own.
+        // A pedal, fader or button input may have no instrument of its own.
         for keyboard in &self.keyboards {
             if !self.engine.is_connected(keyboard.connection) {
                 keyboard.reader.stop();

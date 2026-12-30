@@ -1,14 +1,31 @@
 //! Bounded absolute CC capture. Only the control thread changes subscriptions.
 use super::{CAPACITY, Writer};
 use rtrb::{Consumer, Producer, RingBuffer};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Source {
     pub input: usize,
     pub channel: u8,
     pub cc: u8,
+}
+
+impl Source {
+    pub fn validate(self) -> Result<(), &'static str> {
+        if self.input >= super::MAX_INPUTS
+            || !(1..=16).contains(&self.channel)
+            || self.cc >= 120
+            || self.cc == 64
+        {
+            return Err(
+                "Choose a listed input, channel 1–16 and CC 0–119, excluding sustain (64).",
+            );
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Display for Source {

@@ -1,6 +1,10 @@
 //! Device discovery and liveness belong to the control thread. Each input
 //! callback owns its producers and never waits for a reader.
 #[cfg(feature = "audio")]
+mod buttons;
+#[cfg(feature = "audio")]
+pub(crate) use buttons::Buttons;
+#[cfg(feature = "audio")]
 mod controls;
 #[cfg(feature = "audio")]
 pub(crate) use controls::{ControlPort, ControlReader, Learn, Source};
@@ -40,6 +44,8 @@ pub(crate) struct Writer {
     lost: Arc<AtomicBool>,
     #[cfg(feature = "audio")]
     controls: controls::Controls,
+    #[cfg(feature = "audio")]
+    buttons: Option<buttons::ButtonWriter>,
 }
 
 pub struct Reader {
@@ -67,6 +73,8 @@ pub(crate) fn pipe() -> (Writer, Reader) {
             lost: lost.clone(),
             #[cfg(feature = "audio")]
             controls: Default::default(),
+            #[cfg(feature = "audio")]
+            buttons: None,
         },
         Reader { queue: rx, lost },
     )
@@ -81,7 +89,14 @@ impl Writer {
         if let &[status @ 0xb0..=0xbf, cc @ 0..=119, position @ 0..=127] = bytes
             && cc != 64
         {
-            self.controls.capture((status & 15) + 1, cc, position);
+            let channel = (status & 15) + 1;
+            if !self
+                .buttons
+                .as_mut()
+                .is_some_and(|buttons| buttons.capture(at, channel, cc, position))
+            {
+                self.controls.capture(channel, cc, position);
+            }
             return;
         }
         if let Some((channel, message)) = decode(bytes)

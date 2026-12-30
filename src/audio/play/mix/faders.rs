@@ -126,13 +126,20 @@ impl MidiFaders {
             else {
                 continue;
             };
-            if !(1..=16).contains(&channel) || cc >= 120 || cc == 64 {
-                return Err("Choose channel 1–16 and CC 0–119, excluding sustain (64).".into());
-            }
+            let source = Source { input, channel, cc };
+            source.validate()?;
             let target = Target::new(i, mix, from_db, to_db)
                 .map_err(|e| format!("Instrument {} · {e}", i + 1))?;
-            let control = controls.entry(Source { input, channel, cc }).or_default();
+            let control = controls.entry(source).or_default();
             control.targets.push(target);
+        }
+        if let Some(source) = mix
+            .scene_sources()
+            .find(|source| controls.contains_key(source))
+        {
+            return Err(format!(
+                "{source} cannot be both a scene button and a Main fader."
+            ));
         }
         Ok(Self {
             instruments,

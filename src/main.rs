@@ -26,6 +26,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      Optional console · --return AUDIO_ID [--return-pair N] --send return monitor DB");
                 println!("      Assign that monitor to an output. Use retry return after input loss.");
                 println!("      Repeat --scene N[,N...] to select instruments, e.g. --scene 1,3 --scene 2,3.");
+                println!("      Momentary buttons · repeat --scene-cc INPUT CHANNEL CC next|previous|N.");
+                println!("      Use --scene-cc off to clear saved buttons. CC64 stays reserved for sustain.");
                 println!("      Set --start-transpose N (−48 to 48) or --scene-setting N SETTING VALUE.");
                 println!("      Settings · start global|N  remember-main on|off  remember-transpose on|off");
                 println!("      Edit during playback with scene N SETTING VALUE.");

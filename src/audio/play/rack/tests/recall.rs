@@ -142,7 +142,7 @@ fn schema_nine_validates_all_settings_before_loading_instruments() {
         json!({"global_start": 0, "scenes": []}),
         json!({"global_start": 0, "scenes": [settings["scenes"][0]]}),
     ] {
-        rewrite(&path, VERSION, |doc| doc["mix"]["settings"] = bad);
+        rewrite(&path, WITH_SETTINGS, |doc| doc["mix"]["settings"] = bad);
         assert!(load(&path).is_err());
     }
     for (field, value) in [
@@ -152,7 +152,7 @@ fn schema_nine_validates_all_settings_before_loading_instruments() {
         ("remember_transpose", json!("on")),
         ("live_transpose", json!(12)),
     ] {
-        rewrite(&path, VERSION, |doc| {
+        rewrite(&path, WITH_SETTINGS, |doc| {
             doc["mix"]["settings"] = settings.clone();
             doc["mix"]["settings"]["scenes"][1][field] = value;
         });

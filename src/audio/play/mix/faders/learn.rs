@@ -180,7 +180,7 @@ impl MidiFaders {
                 from_db: target.from_db,
                 to_db: target.to_db,
             };
-            if let Err(error) = Spec::input_count(layers) {
+            if let Err(error) = Spec::input_count(layers, mix) {
                 layers[instrument].main_fader = old;
                 return Err(error);
             }

@@ -1,3 +1,4 @@
+mod buttons;
 mod faders;
 mod learn;
 mod scenes;
@@ -269,6 +270,9 @@ impl SimulatedRack {
             options.ids.iter().map(|_| midi::pipe()).unzip();
         for (i, writer) in inputs.iter_mut().enumerate() {
             options.midi_faders.connect(i, writer);
+            options
+                .buttons
+                .connect(i, writer, options.mix.scene_sources());
         }
         let (instruments, workers): (Vec<_>, Vec<_>) = options
             .layers

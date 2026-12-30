@@ -20,7 +20,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
 const SINGLE_SCENE: i32 = 7;
 const WITH_SCENES: i32 = 8;
-const VERSION: i32 = 9;
+const WITH_SETTINGS: i32 = 9;
+const VERSION: i32 = 10;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -55,8 +56,10 @@ struct Manifest {
 }
 
 fn schema(mix: &Mix) -> i32 {
-    if mix.has_settings() {
+    if mix.scene_sources().next().is_some() {
         VERSION
+    } else if mix.has_settings() {
+        WITH_SETTINGS
     } else if mix.has_scenes() {
         WITH_SCENES
     } else {
@@ -188,7 +191,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
     };
     // Schemas 1–6 import into the same single-scene mix as schema 7.
     if schema(&mix) != version.max(SINGLE_SCENE) {
-        return Err("Scene list or settings do not match the rack schema.".into());
+        return Err("Scene list, settings or buttons do not match the rack schema.".into());
     }
     mix.resolve(rack.layers.len(), &[])?;
     let mut specs = vec![];
@@ -257,7 +260,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             },
         });
     }
-    Spec::input_count(&specs)?;
+    Spec::input_count(&specs, &mix)?;
     MidiFaders::prepare(&specs, &mix, specs.len())?;
     Ok((specs, mix))
 }
@@ -324,6 +327,7 @@ impl Drop for Writer {
 
 #[cfg(test)]
 mod tests {
+    mod buttons;
     mod recall;
 
     use super::super::{
@@ -461,6 +465,7 @@ mod tests {
             "PRAGMA user_version=8",
             "PRAGMA user_version=9",
             "PRAGMA user_version=10",
+            "PRAGMA user_version=11",
             "PRAGMA application_id=0",
         ] {
             save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();

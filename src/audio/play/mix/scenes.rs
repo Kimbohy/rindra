@@ -184,11 +184,13 @@ struct Reply {
     index: usize,
     ready: u16,
     previous_transpose: i8,
+    accepted: bool,
 }
 
 pub(in crate::audio::play) struct Recall {
     pub index: usize,
     pub mask: u16,
+    pub button_input: Option<usize>,
     pub transpose: i8,
     changes: [Option<Change>; 16],
 }
@@ -238,6 +240,7 @@ impl Mix {
                 self.describe_settings(i)
             );
         }
+        self.show_buttons();
     }
 }
 
@@ -266,9 +269,14 @@ impl Switches {
         )
     }
 
-    pub fn request(&mut self, options: &Options<'_>, number: &str) -> Result<(), &'static str> {
+    pub fn request(
+        &mut self,
+        options: &Options<'_>,
+        index: usize,
+        button_input: Option<usize>,
+    ) -> Result<(), &'static str> {
         let mix = &options.mix;
-        let index = mix.scene_index(number)?;
+        let number = index + 1;
         if index == mix.current {
             println!("Scene {number} already selected.");
             return Ok(());
@@ -286,6 +294,7 @@ impl Switches {
             .push(Recall {
                 index,
                 mask,
+                button_input,
                 transpose: mix.incoming_transpose(index),
                 changes,
             })
@@ -299,6 +308,7 @@ impl Switches {
             index,
             ready,
             previous_transpose,
+            accepted,
         }) = self.replies.pop()
         else {
             return;
@@ -306,9 +316,14 @@ impl Switches {
         self.pending = false;
         let number = index + 1;
         let mask = options.routing.scene_masks[index];
-        if ready & mask == 0 {
+        if !accepted {
+            let reason = if ready & mask == 0 {
+                "no ready instruments"
+            } else {
+                "controller disconnected"
+            };
             eprintln!(
-                "Scene {number} unavailable · no ready instruments · keeping scene {}",
+                "Scene {number} unavailable · {reason} · keeping scene {}",
                 options.mix.current + 1
             );
             return;
@@ -357,7 +372,8 @@ impl Port {
         self.replies
             .push(Reply {
                 index: recall.index,
-                ready: if accepted { ready } else { 0 },
+                ready,
+                accepted,
                 previous_transpose,
             })
             .map_err(|_| "Missing scene reply slot.")

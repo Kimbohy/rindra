@@ -1,5 +1,5 @@
 use super::capture::Request;
-use super::mix::{MainFader, MidiFaders, Mix, Routing, Setup};
+use super::mix::{MainFader, MidiFaders, Mix, Routing, SceneButton, Setup};
 use super::response::Response;
 use super::sustain::{Entry, PedalSource, Sustain};
 use crate::audio::stream::Pair;
@@ -16,6 +16,7 @@ pub(super) struct Options<'a> {
     pub mix: Mix,
     pub routing: Routing,
     pub midi_faders: MidiFaders,
+    pub buttons: crate::midi::Buttons,
 }
 
 #[derive(Clone)]
@@ -55,9 +56,14 @@ fn velocity_curve(name: &str, rest: &mut &[String]) -> Result<Curve, &'static st
 impl Spec {
     pub const ALL_KEYS: [u8; 2] = [0, 127];
 
-    // A pedal or fader controller still occupies a position on reopen.
-    pub fn input_count(layers: &[Self]) -> Result<usize, &'static str> {
+    // Include dedicated controllers in the input order on reopen.
+    pub fn input_count(layers: &[Self], mix: &Mix) -> Result<usize, &'static str> {
         let mut used = [false; crate::midi::MAX_INPUTS];
+        for source in mix.scene_sources() {
+            *used
+                .get_mut(source.input)
+                .ok_or("Scene button input is out of range.")? = true;
+        }
         for layer in layers {
             let pedal = layer.sustain.input(layer.input);
             if pedal.is_none() && layer.sustain.entry == Entry::Next {
@@ -72,7 +78,9 @@ impl Spec {
         }
         let count = used.iter().filter(|&&assigned| assigned).count();
         if used[..count].contains(&false) {
-            return Err("Assign each MIDI input to notes, a pedal or a fader without gaps.");
+            return Err(
+                "Assign each MIDI input to notes, a pedal, a fader or a scene button without gaps.",
+            );
         }
         Ok(count)
     }
@@ -145,6 +153,7 @@ impl<'a> Options<'a> {
         let mut scenes = Vec::new();
         let mut global_start = None;
         let mut scene_settings = Vec::new();
+        let mut buttons: Option<Vec<SceneButton>> = None;
         while let Some((flag, tail)) = rest.split_first() {
             let Some((value, tail)) = tail.split_first() else {
                 return Err(format!("Missing value for {flag}"));
@@ -165,6 +174,21 @@ impl<'a> Options<'a> {
                 }
                 "--controller" if controller.is_none() => controller = Some(position(value)?),
                 "--scene" => scenes.push(value.as_str()),
+                "--scene-cc" => {
+                    if value == "off" && buttons.is_none() {
+                        buttons = Some(Vec::new());
+                        continue;
+                    }
+                    if value == "off" || buttons.as_ref().is_some_and(Vec::is_empty) {
+                        return Err("Use --scene-cc off alone to clear saved buttons.".into());
+                    }
+                    let [channel, cc, target, tail @ ..] = rest else {
+                        return Err("Use --scene-cc INPUT CHANNEL CC next|previous|N.".into());
+                    };
+                    rest = tail;
+                    let button = SceneButton::parse(position(value)?, channel, cc, target)?;
+                    buttons.get_or_insert_default().push(button);
+                }
                 "--start-transpose" if global_start.is_none() => global_start = Some(value),
                 "--scene-setting" => {
                     let [key, setting, tail @ ..] = rest else {
@@ -336,8 +360,11 @@ impl<'a> Options<'a> {
             }
             mix = Mix::stereo(gains);
         }
+        if let Some(buttons) = buttons {
+            mix.set_buttons(buttons);
+        }
         if !layers.is_empty() {
-            let count = Spec::input_count(&layers)?;
+            let count = Spec::input_count(&layers, &mix)?;
             // A spare controller can be opened before its first CC is known.
             // Keep it last so a save before confirmation has no input gap.
             if controller.is_some_and(|index| index != count) {
@@ -401,6 +428,7 @@ impl<'a> Options<'a> {
             mix,
             routing,
             midi_faders,
+            buttons: Default::default(),
         })
     }
 }
@@ -647,6 +675,21 @@ mod tests {
             "a --scene-setting 1 start +49",
             "a --scene-setting 1 start default",
             "a --scene-setting 1 unknown off",
+            "a --scene-cc 1 1 80",
+            "a --scene-cc 0 1 80 next",
+            "a --scene-cc 2 1 80 next",
+            "a --scene-cc 1 0 80 next",
+            "a --scene-cc 1 17 80 previous",
+            "a --scene-cc 1 1 64 next",
+            "a --scene-cc 1 1 120 1",
+            "a --scene-cc 1 1 80 0",
+            "a --scene-cc 1 1 80 2",
+            "a --scene-cc 1 1 80 other",
+            "a --scene-cc 1 1 80 next --scene-cc 1 1 80 previous",
+            "a --scene-cc 1 1 80 next --scene-cc off",
+            "a --scene-cc off --scene-cc 1 1 80 next",
+            "a --vst3 piano --main-fader 1 1 21 -24 0 --scene-cc 1 1 21 next",
+            "a b c --vst3 piano --scene-cc 3 1 80 next",
             "a --scene",
             "a --scene 0",
             "a --scene 2",

@@ -1,10 +1,12 @@
 //! Portable logical routes. Only the controller owns names and decibel values.
+mod buttons;
 mod controls;
 mod faders;
 mod scenes;
 mod settings;
 
 use crate::audio::stream::Pair;
+pub(super) use buttons::SceneButton;
 pub(super) use controls::{Controller, Port, Setup};
 pub(super) use faders::{MainFader, MidiFaders};
 use rindra_core::{Bus, BusKind, Engine, MixPlan, MixSource};
@@ -21,6 +23,8 @@ pub(super) struct Mix {
     scenes: Vec<Vec<scenes::Part>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     settings: Option<settings::Settings>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scene_buttons: Vec<SceneButton>,
     #[serde(skip)]
     memory: BTreeMap<usize, scenes::Remembered>,
     #[serde(skip)]
@@ -161,6 +165,7 @@ impl Mix {
             sends,
             scenes: Vec::new(),
             settings: None,
+            scene_buttons: Vec::new(),
             memory: BTreeMap::new(),
             current: 0,
         }
@@ -168,6 +173,7 @@ impl Mix {
 
     /// Pair assignments are local and deliberately absent from the rack.
     pub fn resolve(&self, instruments: usize, pairs: &[(Pair, &str)]) -> Result<Routing, String> {
+        self.validate_buttons()?;
         let mut plan = MixPlan::default();
         let mut names = BTreeMap::new();
         let mut changes = Vec::with_capacity(self.buses.len() + self.sends.len());
