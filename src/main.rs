@@ -34,6 +34,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      Edit during playback with scene N SETTING VALUE.");
                 println!("      Live · scenes lists selections. Use scene N to switch on the next block.");
                 println!("      Live · meters shows recent MIDI, instrument and stereo output levels.");
+                println!("      Live · status prints one read-only JSON snapshot of the session.");
                 println!("      Live · mix  send SOURCE BUS DB|mute|unmute  master BUS DB|mute|unmute");
                 println!("      Set initial masters with --master BUS DB|mute|unmute.");
                 println!("      Save a new rack during playback with save FILE.rindra.");

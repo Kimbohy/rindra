@@ -141,6 +141,40 @@ impl Routing {
 }
 
 impl Mix {
+    // Explicitly project only the current controls. The saved mix also holds
+    // scene memories, MIDI mappings and other unrelated performance data.
+    pub fn status(&self) -> rindra_control::Mix {
+        use rindra_control as api;
+        let level = |value: Level| api::Level {
+            db: value.db,
+            muted: value.muted,
+        };
+        api::Mix {
+            buses: self
+                .buses
+                .iter()
+                .map(|bus| api::Bus {
+                    name: bus.name.clone(),
+                    kind: match bus.kind {
+                        Kind::Group => api::BusKind::Group,
+                        Kind::Output => api::BusKind::Output,
+                        Kind::Monitor => api::BusKind::Monitor,
+                    },
+                    master: level(bus.master),
+                })
+                .collect(),
+            sends: self
+                .sends
+                .iter()
+                .map(|send| api::Send {
+                    from: send.from.clone(),
+                    to: send.to.clone(),
+                    level: level(send.level),
+                })
+                .collect(),
+        }
+    }
+
     /// Seed both independent sends at the existing instrument level. Choosing
     /// Monitor for the first time must not unexpectedly raise a quiet rack.
     pub fn stereo(gains: impl IntoIterator<Item = f32>) -> Self {

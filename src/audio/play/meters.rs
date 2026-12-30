@@ -1,7 +1,7 @@
 //! The renderer publishes one fixed-size reading per successful block.
 //! Only the control thread holds recent history and converts peaks to dBFS.
 use super::{Player, options::Options, stream};
-use rindra_core::Bus;
+use rindra_control as api;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -31,35 +31,28 @@ impl Peak {
         peak
     }
 
-    fn describe(self) -> String {
-        let level = |v: f32| {
-            if v == 0.0 {
-                "silent".into()
-            } else {
-                format!("{:.1} dBFS", 20.0 * v.log10())
-            }
-        };
-        let [left, right] = self.0;
-        if left == 0.0 && right == 0.0 {
-            return "silent".into();
+    fn dbfs(self) -> api::Stereo {
+        let [left_dbfs, right_dbfs] = self.0.map(|v| (v > 0.0).then(|| 20.0 * v.log10()));
+        api::Stereo {
+            left_dbfs,
+            right_dbfs,
         }
-        format!("L {} · R {}", level(left), level(right))
     }
 
-    fn output(self) -> String {
-        // Applying the device ceiling to the absolute peak is equivalent
-        // to measuring every clamped frame before device format conversion.
-        if self.0.iter().any(|&v| v > super::OUTPUT_LIMIT) {
-            let capped = Self(self.0.map(|v| v.min(super::OUTPUT_LIMIT)));
-            format!("{} · limited", capped.describe())
-        } else {
-            self.describe()
+    fn output(self, muted: bool) -> api::Reading {
+        let capped = Self(self.0.map(|v| v.min(super::OUTPUT_LIMIT)));
+        api::Reading {
+            muted,
+            peak: capped.dbfs(),
+            limited: self.0 != capped.0,
         }
     }
 }
 
 struct Reading {
     at: Instant,
+    scene: Option<usize>,
+    transpose: i8,
     panic: u64,
     online: u16,
     muted: u32,
@@ -80,6 +73,8 @@ impl Player {
         }
         let mut block = Reading {
             at,
+            scene: self.engine.scene(),
+            transpose: self.engine.transpose(),
             panic: self.last_panic,
             online: 0,
             muted: 0,
@@ -115,6 +110,7 @@ pub(super) struct Meters {
     queue: Consumer<Reading>,
     overflow: Arc<AtomicBool>,
     history: VecDeque<Reading>,
+    rate: u32,
     inputs: Vec<usize>,
 }
 
@@ -130,6 +126,7 @@ impl Meters {
             queue,
             overflow,
             history: VecDeque::with_capacity(HISTORY),
+            rate: player.rate,
             inputs: player.instruments.iter().map(|i| i.input).collect(),
         }
     }
@@ -166,74 +163,184 @@ impl Meters {
         }
     }
 
-    pub fn report(&mut self, options: &Options<'_>, now: Instant) -> String {
+    fn instrument(&self, last: &Reading, i: usize) -> api::Signal {
+        if last.online & (1 << i) == 0 {
+            return api::Signal::Offline;
+        }
+        let mut peak = Peak::default();
+        for block in &self.history {
+            peak.include(block.instruments[i]);
+        }
+        api::Signal::Online { peak: peak.dbfs() }
+    }
+
+    fn output(&self, last: &Reading, i: usize) -> api::Reading {
+        let mask = 1 << i;
+        let mut peak = last.outputs[i];
+        let muted = last.muted & mask != 0;
+        // A mute ramps for one block. Earlier audio must not suggest a
+        // live output while muted or revive old peaks after an unmute.
+        if !muted {
+            for block in self
+                .history
+                .iter()
+                .rev()
+                .skip(1)
+                .take_while(|b| b.muted & mask == 0)
+            {
+                peak.include(block.outputs[i]);
+            }
+        }
+        peak.output(muted)
+    }
+
+    pub fn status(&mut self, options: &Options<'_>, now: Instant) -> api::Status {
         self.poll(now);
+        let last = self
+            .history
+            .back()
+            .filter(|b| b.panic == options.midi_controls.panic().generation());
+        let instruments = self
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(i, &input)| {
+                let spec = options.layers.get(i);
+                let pedal = spec.map_or(Some(input), |s| s.sustain.input(input));
+                api::Instrument {
+                    instrument: i + 1,
+                    input: input + 1,
+                    kind: if spec.is_some() {
+                        api::Kind::Vst3
+                    } else {
+                        api::Kind::Sine
+                    },
+                    keys: spec.map_or([0, 127], |s| s.keys),
+                    velocity: spec.map_or([1, 127], |s| s.velocity),
+                    transpose: match spec.map(|s| s.transpose) {
+                        Some(rindra_core::Transpose::Custom(n)) => api::Transpose::Fixed(n),
+                        Some(rindra_core::Transpose::Off) => api::Transpose::Off,
+                        Some(rindra_core::Transpose::Global) | None => api::Transpose::Global,
+                    },
+                    pedal_input: pedal.map(|n| n + 1),
+                    signal: last.map_or(api::Signal::Unavailable, |b| self.instrument(b, i)),
+                }
+            })
+            .collect();
+        api::Status {
+            version: api::VERSION,
+            sample_rate_hz: self.rate,
+            scenes: options
+                .routing
+                .scene_masks
+                .iter()
+                .map(|mask| {
+                    (0..self.inputs.len())
+                        .filter(|i| mask & (1 << i) != 0)
+                        .map(|i| i + 1)
+                        .collect()
+                })
+                .collect(),
+            mix: options.mix.status(),
+            midi: options
+                .midi_controls
+                .inputs()
+                .map(|(i, port)| api::Input {
+                    input: i + 1,
+                    activity: port.activity(now, MIDI_WINDOW),
+                })
+                .collect(),
+            instruments,
+            outputs: options
+                .routing
+                .outputs
+                .iter()
+                .enumerate()
+                .map(|(i, o)| api::Output {
+                    bus: o.name.clone(),
+                    pair: o.pair.first() / 2 + 1,
+                    reading: last.map(|b| self.output(b, i)),
+                })
+                .collect(),
+            audio: last.map(|b| api::Audio {
+                age_ms: now.saturating_duration_since(b.at).as_millis() as u64,
+                active_scene: b.scene.map(|i| i + 1),
+                transpose_semitones: b.transpose,
+            }),
+        }
+    }
+
+    pub fn report(&mut self, options: &Options<'_>, now: Instant) -> String {
+        let status = self.status(options, now);
         let mut lines = vec![format!(
             "Meters · last MIDI message within {} s · stereo peaks over up to {} ms",
             MIDI_WINDOW.as_secs(),
             PEAK_WINDOW.as_millis()
         )];
-        for (input, port) in options.midi_controls.inputs() {
+        for input in status.midi {
             lines.push(format!(
                 "MIDI {} · {}",
-                input + 1,
-                port.activity(now, MIDI_WINDOW)
+                input.input,
+                describe_midi(input.activity)
             ));
         }
-        let outputs = &options.routing.outputs;
-        if !outputs.iter().any(|o| o.bus == Bus::MAIN) {
+        if !status.outputs.iter().any(|o| o.bus == "main") {
             lines.push("Output main · unassigned".into());
         }
-        let Some(last) = self
-            .history
-            .back()
-            .filter(|b| b.panic == options.midi_controls.panic().generation())
-        else {
+        if status.audio.is_none() {
             lines.push("No recent audio block · try meters again.".into());
             return lines.join("\n");
-        };
-        for (i, input) in self.inputs.iter().enumerate() {
-            let level = if last.online & (1 << i) == 0 {
-                "offline".into()
-            } else {
-                let mut peak = Peak::default();
-                for block in &self.history {
-                    peak.include(block.instruments[i]);
-                }
-                peak.describe()
+        }
+        for layer in status.instruments {
+            let level = match layer.signal {
+                api::Signal::Online { peak } => describe_peak(peak),
+                api::Signal::Offline => "offline".into(),
+                api::Signal::Unavailable => "unavailable".into(),
             };
             lines.push(format!(
                 "Instrument {} · input {} · {level}",
-                i + 1,
-                input + 1
+                layer.instrument, layer.input
             ));
         }
-        for (i, output) in outputs.iter().enumerate() {
-            let mask = 1 << i;
-            let mut peak = last.outputs[i];
-            let state = if last.muted & mask != 0 {
-                // A mute ramps for one block. Show only the latest block
-                // while muted so earlier audio cannot suggest a live output.
-                "muted · "
-            } else {
-                for block in self
-                    .history
-                    .iter()
-                    .rev()
-                    .skip(1)
-                    .take_while(|b| b.muted & mask == 0)
-                {
-                    peak.include(block.outputs[i]);
-                }
-                ""
-            };
-            lines.push(format!(
-                "Output {} · {} · {state}{}",
-                output.name,
-                output.pair,
-                peak.output()
-            ));
+        for (output, route) in status.outputs.into_iter().zip(&options.routing.outputs) {
+            if let Some(reading) = output.reading {
+                let state = if reading.muted { "muted · " } else { "" };
+                let limit = if reading.limited { " · limited" } else { "" };
+                lines.push(format!(
+                    "Output {} · {} · {state}{}{limit}",
+                    output.bus,
+                    route.pair,
+                    describe_peak(reading.peak)
+                ));
+            }
         }
         lines.join("\n")
+    }
+}
+
+fn describe_peak(peak: api::Stereo) -> String {
+    if peak.left_dbfs.is_none() && peak.right_dbfs.is_none() {
+        return "silent".into();
+    }
+    let level = |db: Option<f32>| db.map_or_else(|| "silent".into(), |db| format!("{db:.1} dBFS"));
+    format!("L {} · R {}", level(peak.left_dbfs), level(peak.right_dbfs))
+}
+
+fn describe_midi(activity: api::Activity) -> String {
+    use api::Activity::*;
+    match activity {
+        Idle => "idle".into(),
+        Disconnected => "disconnected".into(),
+        NoteOff { channel, key } => format!("Ch {channel} · note off {key}"),
+        NoteOn {
+            channel,
+            key,
+            velocity,
+        } => format!("Ch {channel} · note on {key} · velocity {velocity}"),
+        Sustain { channel, value } => {
+            let state = if value >= 64 { "down" } else { "up" };
+            format!("Ch {channel} · sustain {state} · value {value}")
+        }
+        ControlChange { channel, cc, value } => format!("Ch {channel} · CC {cc} · value {value}"),
     }
 }

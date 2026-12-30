@@ -1,0 +1,10 @@
+[package]
+name = "rindra-control"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Public session data shared by Rindra control interfaces"
+
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }

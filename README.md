@@ -381,6 +381,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 | `scene 2` | [Switch to scene 2](#switch-scenes) for new notes. Held keys and sustain keep their original releases. |
 | `scene 2 remember-main off` | [Edit scene settings](#configure-scene-recall) without switching. This example restores saved Main levels on return. |
 | `meters` | [Check the signal path](#find-a-silent-signal) from each MIDI input through the instruments to the assigned outputs. |
+| `status` | Print one [JSON snapshot](design/ai-control.md#session-snapshot) of the current setup and readings. This works locally without an assistant. |
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
 | `learn scene next` | [Learn a momentary scene button](#learn-a-scene-button). Use `previous` or a scene number for other actions. |
 | `learn panic` | [Assign a Panic button](#assign-a-panic-button). Press it once, review, confirm and release. |

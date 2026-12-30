@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rindra-transport", "crates/rindra-core", "crates/rindra-protocol", "crates/rindra-worker"]
+members = ["crates/rindra-control", "crates/rindra-transport", "crates/rindra-core", "crates/rindra-protocol", "crates/rindra-worker"]
 default-members = [".", "crates/rindra-core"]
 resolver = "3"
 
@@ -16,10 +16,11 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-audio = ["dep:cpal", "dep:rindra-transport", "dep:rusqlite", "dep:sha2", "dep:tempfile", "dep:serde", "dep:serde_json"]
+audio = ["dep:cpal", "dep:rindra-control", "dep:rindra-transport", "dep:rusqlite", "dep:sha2", "dep:tempfile", "dep:serde", "dep:serde_json"]
 midi = ["dep:midir", "dep:rtrb", "dep:rindra-core"]
 
 [dependencies]
+rindra-control = { path = "crates/rindra-control", optional = true }
 rindra-transport = { path = "crates/rindra-transport", optional = true }
 rindra-protocol = { path = "crates/rindra-protocol" }
 rindra-core = { path = "crates/rindra-core", optional = true }

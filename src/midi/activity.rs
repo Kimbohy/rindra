@@ -34,22 +34,29 @@ impl Activity {
             .store((ms << 24) | u64::from(message), Ordering::Relaxed);
     }
 
-    pub(super) fn describe(&self, now: Instant, window: Duration) -> String {
+    pub(super) fn recent(&self, now: Instant, window: Duration) -> rindra_control::Activity {
+        use rindra_control::Activity as Event;
+
         let word = self.latest.load(Ordering::Relaxed);
         let elapsed = now.saturating_duration_since(self.opened);
         if word == 0 || elapsed.saturating_sub(Duration::from_millis(word >> 24)) >= window {
-            return "idle".into();
+            return Event::Idle;
         }
         let [_, status, key, value] = (word as u32).to_be_bytes();
         let channel = (status & 15) + 1;
         match (status >> 4, key, value) {
-            (8, _, _) | (9, _, 0) => format!("Ch {channel} · note off {key}"),
-            (9, _, _) => format!("Ch {channel} · note on {key} · velocity {value}"),
-            (_, 64, _) => {
-                let state = if value >= 64 { "down" } else { "up" };
-                format!("Ch {channel} · sustain {state} · value {value}")
-            }
-            _ => format!("Ch {channel} · CC {key} · value {value}"),
+            (8, _, _) | (9, _, 0) => Event::NoteOff { channel, key },
+            (9, _, _) => Event::NoteOn {
+                channel,
+                key,
+                velocity: value,
+            },
+            (_, 64, _) => Event::Sustain { channel, value },
+            _ => Event::ControlChange {
+                channel,
+                cc: key,
+                value,
+            },
         }
     }
 }

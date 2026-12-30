@@ -1134,6 +1134,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "midir",
+ "rindra-control",
  "rindra-core",
  "rindra-protocol",
  "rindra-transport",
@@ -1143,6 +1144,13 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "rindra-control"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

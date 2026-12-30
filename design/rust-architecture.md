@@ -13,6 +13,7 @@ The workspace includes the [application](../src/main.rs), [rindra-core](../crate
 | Package | Responsibilities | Boundaries |
 |---|---|---|
 | `rindra-core` | Project and layer identities, scene preparation, MIDI routing, press and pedal ownership, mixer math, offline tests. | Plain Rust data. No window handles, hardware identities, plugin objects or file access. Prepare editable state away from rendering. |
+| [`rindra-control`](../crates/rindra-control/src/lib.rs) | Versioned snapshots for inspection. | Share only the fields documented in the [session snapshot](ai-control.md#session-snapshot). Keep device paths, plugin state and models out of this package. |
 | `rindra-protocol` | Versioned messages, instance and generation IDs, timed events, audio buffer descriptions, errors and worker health. | Shared by the engine and worker. Define explicit sizes, units and bounds. Keep pointers and Rust object layouts private to each process. |
 | `rindra` | The main executable. Separate modules for the UI, session control, storage, device adapters, worker supervision and audio callback. | Compose the core and protocol here. Device, mixer, display and storage implementations can be replaced independently. |
 | `rindra-transport` | Shared stereo audio and timed MIDI, one bounded queue per worker. | Platform mappings and wakeups live here. Only the worker waits. |

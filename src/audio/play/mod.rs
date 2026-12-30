@@ -37,6 +37,7 @@ struct Controls {
 
 enum Action {
     Meters,
+    Status,
     Mixer(String, u64),
     Transpose(i8),
     Save(PathBuf),
@@ -58,9 +59,14 @@ impl Controls {
             match line.trim() {
                 "quit" | "q" => break,
                 "panic" | "p" => self.panic.trigger(),
-                "meters" => {
-                    if actions.try_send(Action::Meters).is_err() {
-                        eprintln!("Busy. Try meters again.");
+                cmd @ ("meters" | "status") => {
+                    let action = if cmd == "meters" {
+                        Action::Meters
+                    } else {
+                        Action::Status
+                    };
+                    if actions.try_send(action).is_err() {
+                        eprintln!("Busy. Try {cmd} again.");
                     }
                 }
                 cmd if matches!(
@@ -106,7 +112,7 @@ impl Controls {
                         }
                     }
                     _ => eprintln!(
-                        "Use scenes, scene N, mix, meters, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
+                        "Use scenes, scene N, mix, meters, status, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
                     ),
                 },
             }
@@ -217,7 +223,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         "VST3 instruments · save FILE.rindra · retry N"
     };
     println!(
-        "{label} · type scenes, scene N, mix, meters, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
+        "{label} · type scenes, scene N, mix, meters, status, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
     );
     stream::start(endpoint, player, |_| {
         if controls.failed.load(Ordering::Acquire) {
@@ -240,6 +246,12 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         {
             match action {
                 Action::Meters => println!("{}", meters.report(&options, Instant::now())),
+                Action::Status => {
+                    match serde_json::to_string(&meters.status(&options, Instant::now())) {
+                        Ok(snapshot) => println!("{snapshot}"),
+                        Err(error) => eprintln!("Cannot encode status · {error}"),
+                    }
+                }
                 Action::Transpose(shift) => controls.transpose.store(shift, Ordering::Release),
                 Action::RetryReturn => match &mut capture {
                     Some(session) => session.retry(),

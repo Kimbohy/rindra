@@ -182,3 +182,114 @@ fn inputs_report_filtered_notes_and_learn_controls_independently_until_disconnec
     assert!(lost.contains("MIDI 2 · Ch 16 · CC 21 · value 95"));
     assert!(lost.contains("Instrument 1 · input 1 · offline"));
 }
+
+#[test]
+fn status_separates_configured_mute_from_rendered_audio_and_stale_history() {
+    let args = [
+        "private-port",
+        "--pair",
+        "2",
+        "main",
+        "--pair",
+        "1",
+        "monitor",
+    ]
+    .map(String::from);
+    let (mut options, mut player, mut keys, mut meters) = sine(&args, 4);
+    let mut mixer = mix::Controller::attach(&mut player);
+    let at = Instant::now();
+    keys.capture(at, &[0x9f, 69, 127]);
+    player.block(at, 512).unwrap();
+    mixer.command(&mut options, "master main mute").unwrap();
+    let before = meters.status(&options, at);
+    assert!(before.mix.buses[0].master.muted);
+    assert!(!before.outputs[0].reading.as_ref().unwrap().muted);
+    player.block(at, 512).unwrap();
+    player.block(at, 512).unwrap();
+    let status = meters.status(&options, at);
+    let json = serde_json::to_value(&status).unwrap();
+    assert_eq!(
+        json["midi"][0]["activity"],
+        serde_json::json!({
+            "kind": "note_on", "channel": 16, "key": 69, "velocity": 127
+        })
+    );
+    assert_eq!(json["outputs"][0]["pair"], 2);
+    let main = status.outputs[0].reading.as_ref().unwrap();
+    assert!(main.muted && main.peak.left_dbfs.is_none());
+    let monitor = status.outputs[1].reading.as_ref().unwrap();
+    assert!((monitor.peak.right_dbfs.unwrap() + 32.0).abs() < 0.05);
+
+    player.controls.panic.trigger();
+    let pending = meters.status(&options, at);
+    assert!(pending.audio.is_none());
+    assert!(pending.outputs.iter().all(|o| o.reading.is_none()));
+    player.block(at, 512).unwrap();
+    assert!(meters.status(&options, at).audio.is_some());
+    let stale = meters.status(&options, at + Duration::from_millis(200));
+    assert!(stale.audio.is_none());
+    assert!(matches!(
+        stale.instruments[0].signal,
+        rindra_control::Signal::Unavailable
+    ));
+}
+
+#[test]
+fn status_shares_only_session_data_and_tracks_rendered_scene_and_disconnect() {
+    let args: Vec<_> = "private-device private-pedal --vst3 /private/one --preset /private/sound \
+        --vst3 /private/two --input 2 --keys 36 60 --velocity 20 110 --pedal 1 --layer-transpose -12 \
+        --scene 1 --scene 2 --scene-setting 2 start 3 --mix monitor"
+        .split_whitespace().map(String::from).collect();
+    let mut options = options::Options::parse(&args).unwrap();
+    let mut rack = SimulatedRack::from_options(&mut options, 2);
+    let mut meters = Meters::attach(&mut rack.player);
+    let mut mixer = mix::Controller::attach(&mut rack.player);
+    rack.check(1, [&[], &[]]);
+    mixer.command(&mut options, "scene 2").unwrap();
+    assert_eq!(
+        meters
+            .status(&options, Instant::now())
+            .audio
+            .unwrap()
+            .active_scene,
+        Some(1)
+    );
+    rack.check(1, [&[], &[]]);
+    mixer.poll(&mut options);
+    let status = meters.status(&options, Instant::now());
+    let json = serde_json::to_string(&status).unwrap();
+    assert!(!json.contains("private"));
+    assert!(!json.contains("preset"));
+    let decoded: rindra_control::Status = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.version, 1);
+    assert_eq!(decoded.sample_rate_hz, 48000);
+    assert_eq!(decoded.scenes, [vec![1], vec![2]]);
+    let audio = decoded.audio.unwrap();
+    assert_eq!(audio.active_scene, Some(2));
+    assert_eq!(audio.transpose_semitones, 3);
+    let layer = &decoded.instruments[1];
+    assert_eq!(
+        (layer.instrument, layer.input, layer.pedal_input),
+        (2, 2, Some(1))
+    );
+    assert_eq!(layer.keys, [36, 60]);
+    assert_eq!(layer.velocity, [20, 110]);
+    assert!(matches!(
+        layer.transpose,
+        rindra_control::Transpose::Fixed(-12)
+    ));
+    assert_eq!(decoded.outputs.len(), 1);
+    assert_eq!(decoded.outputs[0].bus, "monitor");
+
+    rack.player.keyboards[1].reader.stop();
+    rack.player.block(Instant::now(), 8).unwrap();
+    let lost = meters.status(&options, Instant::now());
+    assert!(matches!(
+        lost.midi[1].activity,
+        rindra_control::Activity::Disconnected
+    ));
+    assert!(matches!(
+        lost.instruments[1].signal,
+        rindra_control::Signal::Offline
+    ));
+}

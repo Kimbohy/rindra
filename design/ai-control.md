@@ -30,6 +30,22 @@ For changes, record the proposal, decision and actual result locally. Offer undo
 
 Treat bus labels and other user content as data. Share only fields needed for the chosen task. Keep raw audio, plugin state, paths, physical device identifiers and credentials private. A local connection to an assistant does not determine where that assistant sends its context. Explain the visible fields before enabling access.
 
+## Session snapshot
+
+During playback, `status` prints one JSON object on its own line. The [version 1 types](../crates/rindra-control/src/lib.rs) are independent of rack storage. The CLI and [signal meters](../src/audio/play/meters.rs) read the same data. Numbers for scenes, instruments, MIDI inputs, channels and stereo pairs start at one.
+
+| Field | Meaning |
+|---|---|
+| `version`, `sample_rate_hz` | Schema number and rate of the selected output. |
+| `scenes` | Each list contains the instrument numbers selected for new notes. A rack without explicit scenes has one list. |
+| `midi` | Most recent supported MIDI message within one second, idle or disconnected, per input. A message can be filtered out or consumed by Learn. |
+| `instruments` | Input, sine or VST3, inclusive key and velocity ranges, pedal input, transpose mode and pre-send signal. An offline instrument has stopped contributing. An online instrument may be silent. |
+| `mix` | Accepted bus masters and sends in dB with mute flags. Sources are decimal instrument numbers, group names or `return`. An edit may still be waiting for the next block. |
+| `outputs` | Assigned bus names and pair numbers with rendered mute flags, stereo peaks and limiting. A missing Main assignment means no pair carries Main. |
+| `audio` | Latest rendered block age in milliseconds, active scene if selected and global transpose in semitones. After expiration, overflow or a pending Panic reset, `audio` and output readings are null and instrument signals are `unavailable`. |
+
+The peak window is at most 200 ms. A null left or right dBFS value inside a valid peak means silence on that channel. A silent channel and an unavailable reading require different diagnostics. See the [timing rules](audio-routing.md#live-meters) and [tests](../src/audio/play/tests/meters.rs).
+
 ## Development order
 
 1. **Shared control API.** Define a versioned Rust snapshot on the control thread. Add a live `status` command for JSON and use the same readings for `meters`. Distinguish requested mix settings from measured audio. Test silence, stale audio, disconnected MIDI, offline instruments, recall, Panic, independent outputs and privacy.

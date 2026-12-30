@@ -225,11 +225,15 @@ impl Writer {
 }
 
 impl ControlPort {
-    pub fn activity(&self, now: std::time::Instant, window: std::time::Duration) -> String {
+    pub fn activity(
+        &self,
+        now: std::time::Instant,
+        window: std::time::Duration,
+    ) -> rindra_control::Activity {
         if self.lost() {
-            return "disconnected".into();
+            return rindra_control::Activity::Disconnected;
         }
-        self.activity.describe(now, window)
+        self.activity.recent(now, window)
     }
 
     pub fn lost(&self) -> bool {
