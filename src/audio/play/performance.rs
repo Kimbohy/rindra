@@ -25,6 +25,7 @@ fn private_vst3_performance() {
     let frames = std::env::var("RINDRA_TEST_VST3_FRAMES").unwrap();
     let (a, mut first) = keyboard("sustain");
     let (b, mut second) = keyboard("fault");
+    let (pedal, mut buttons) = keyboard("scenes");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Rehearsal rack.rindra");
     let mut original = Command::new(&binary)
@@ -33,6 +34,7 @@ fn private_vst3_performance() {
             "pipewire:rindra-test-sink",
             &a,
             &b,
+            &pedal,
             "--frames",
             &frames,
             "--scene",
@@ -42,6 +44,21 @@ fn private_vst3_performance() {
             "--scene",
             "1,2",
             "--scene",
+            "3",
+            "--scene-cc",
+            "3",
+            "16",
+            "80",
+            "next",
+            "--scene-cc",
+            "3",
+            "16",
+            "81",
+            "previous",
+            "--scene-cc",
+            "3",
+            "16",
+            "82",
             "3",
             "--start-transpose",
             "-2",
@@ -180,7 +197,7 @@ fn private_vst3_performance() {
     assert_eq!(layers[1].sustain.source, PedalSource::Input(0));
     assert_eq!(layers[1].sustain.entry, Entry::Next);
     assert_eq!(layers[2].sustain.source, PedalSource::Off);
-    use super::mix::{MainFader, Setup};
+    use super::mix::{MainFader, SceneButton, Setup};
     assert_eq!(
         layers[0].main_fader,
         MainFader::Pickup {
@@ -210,6 +227,11 @@ fn private_vst3_performance() {
     expected.set_scene("1", "remember-transpose", "on").unwrap();
     expected.set_scene("3", "start", "0").unwrap();
     expected.set_scene("3", "remember-main", "off").unwrap();
+    expected.set_buttons(vec![
+        SceneButton::parse(2, "16", "80", "next").unwrap(),
+        SceneButton::parse(2, "16", "81", "previous").unwrap(),
+        SceneButton::parse(2, "16", "82", "3").unwrap(),
+    ]);
     assert_eq!(mix, expected);
 
     let mut child = Command::new(binary)
@@ -218,6 +240,7 @@ fn private_vst3_performance() {
             "pipewire:rindra-test-sink",
             &a,
             &b,
+            &pedal,
             "--frames",
             &frames,
             "--rack",
@@ -380,7 +403,8 @@ fn private_vst3_performance() {
     let departing = start.elapsed().as_millis();
     first.send(&[0x90, 60, 110]).unwrap();
     pause(250);
-    writeln!(console, "scene 2").unwrap();
+    buttons.send(&[0xbf, 80, 64]).unwrap();
+    buttons.send(&[0xbf, 80, 127]).unwrap(); // still down
     wait_for(&mut lines, "MIDI Learn cancelled on scene change");
     wait_for(&mut lines, "Scene 2 selected · 1 of 2 active");
     pause(350);
@@ -390,13 +414,17 @@ fn private_vst3_performance() {
     pause(300);
     first.send(&[0x80, 60, 0]).unwrap();
     pause(100);
+    writeln!(console, "scenes").unwrap();
+    wait_for(&mut lines, "Scene 2 · instruments 2,3 · selected");
 
     // Keep the shared worker sounding G4 through the next switch. Queue a
     // listing behind an unavailable scene and check which one stayed active.
     let shared = start.elapsed().as_millis();
     second.send(&[0x90, 72, 110]).unwrap();
     pause(250);
-    writeln!(console, "scene 3").unwrap();
+    for value in [63, 127, 0] {
+        buttons.send(&[0xbf, 80, value]).unwrap();
+    }
     wait_for(&mut lines, "Scene 3 selected · 2 of 2 active");
     pause(350);
     second.send(&[0x80, 72, 0]).unwrap();
@@ -420,10 +448,20 @@ fn private_vst3_performance() {
     pause(75);
     let quiet = strike_c4();
     writeln!(console, "transpose 7").unwrap();
-    writeln!(console, "scene 1").unwrap();
+    writeln!(console, "scenes").unwrap();
+    wait_for(&mut lines, "Scene 3 · instruments 1,2 · selected");
+    // Two quick Previous presses must visit scene 2 on the way to 1.
+    for value in [127, 0, 64, 127, 0] {
+        buttons.send(&[0xbf, 81, value]).unwrap();
+    }
+    wait_for(
+        &mut lines,
+        "Scene 2 selected · 1 of 2 active · transpose -2",
+    );
     wait_for(&mut lines, "Scene 1 selected · 2 of 3 active · transpose 5");
     let remembered = strike_c4();
-    writeln!(console, "scene 3").unwrap();
+    buttons.send(&[0xbf, 82, 127]).unwrap();
+    buttons.send(&[0xbf, 82, 0]).unwrap();
     wait_for(&mut lines, "Scene 3 selected · 2 of 2 active · transpose 0");
     let restored = strike_c4();
     std::fs::write(
