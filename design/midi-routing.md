@@ -38,7 +38,7 @@ When a worker rejoins or a layer enters a scene, `--pedal-entry immediate` appli
 
 The [player](../README.md#transpose-individual-layers) follows the table above. A fixed shift replaces the global value. Physical splits stay in place. Only new notes follow a changed global value. Releases still address the notes originally sent. Both the global command and fixed layer settings accept whole semitones from −48 through 48. The ranges in the interactive study are illustrative.
 
-The [saved rack](project-storage.md#implemented-rack-snapshots) keeps each layer’s choice. Opening and successful scene changes start global transpose at zero. The [worker tests](../src/audio/play/tests.rs) check the MIDI pitches and the [recording](live-vst3.md#per-layer-transpose-and-tuning) checks the resulting intervals through recovery.
+The [saved rack](project-storage.md#implemented-rack-snapshots) keeps each layer’s choice. Opening uses the [starting transpose](../README.md#configure-scene-recall) for scene 1. An explicit per-scene setting, including zero, overrides the global start. On a successful switch the player takes the outgoing shift at the audio block boundary, remembers it if enabled and applies the incoming scene’s remembered or configured shift to fresh attacks. Choosing the current scene or an unavailable destination preserves the live shift. The [worker tests](../src/audio/play/tests.rs) check the MIDI pitches and the [recording](live-vst3.md#per-layer-transpose-and-tuning) checks the resulting intervals through recovery.
 
 ### Switching prepared scenes in the player
 

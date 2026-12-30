@@ -27,7 +27,7 @@ RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 
 The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with Kars 1.1.0. It varies block lengths, sends notes, CC64 and releases, resets the generation, verifies silence and plays a fresh note. Both DPF plugins logged an assertion for controller number 130 during mapping discovery. The adapter queries this number for program changes. Neither worker exited during these tests. The checks do not establish that the instruments respond musically to sustain.
 
-The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry), [MIDI faders](#main-fader-pickup), [MIDI Learn](#learning-a-main-fader) and [scene changes](#switching-prepared-scenes). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
+The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds physical D4 above that threshold. The [configured start of −2](#per-scene-recall-settings) makes it sound C4. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry), [MIDI faders](#main-fader-pickup), [MIDI Learn](#learning-a-main-fader) and [scene changes](#switching-prepared-scenes). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
 
 ## Original recorded results
 
@@ -80,7 +80,7 @@ The final six runs at `8d4d25f` all passed on Debian at 48 kHz. The check fails 
 
 Two earlier 128-frame checks failed. The first recording was discarded before the error could be diagnosed. The second had two 128-frame gaps starting at frames 118,912 and 138,240. The measured levels before and after retry matched the split. PipeWire reported errors on the virtual sink, recorder and player, even though the surviving worker had no late replies and the player reported zero output xruns. The cause remains open. See also the [console timing observations](pipewire-baseline.md#monitor-only-console-return).
 
-On failure, `--vst3` keeps available audio and logs under `target/rindra-vst3.*`. In that directory, compare `recording.log` with `player.log`, the daemon logs and `graph.log` when `pw-top` is installed. To recheck a saved performance from the repository root, pass its `live.f32` and `attack-ms` paths to the matching revision of `python3 scripts/check-live.py`. Add `44100` as the third argument for a 44.1 kHz run. The first marker measures milliseconds from the held C4 to the fresh C5 after retry. The scene test adds three more times from the same origin for the departing, shared and returning notes. A separate test that inserted a 128-frame gap into a temporary recording failed at the injected frame and preserved the diagnostic files.
+On failure, `--vst3` keeps available audio and logs under `target/rindra-vst3.*`. In that directory, compare `recording.log` with `player.log`, the daemon logs and `graph.log` when `pw-top` is installed. To recheck a saved performance from the repository root, pass its `live.f32` and `attack-ms` paths to the matching revision of `python3 scripts/check-live.py`. Add `44100` as the third argument for a 44.1 kHz run. The first marker measures milliseconds from the held C4 to the fresh C5 after retry. The scene test adds three times from the same origin for the departing, shared and returning notes. The recall test adds three more for the reduced level, remembered shift and restored level. A separate test that inserted a 128-frame gap into a temporary recording failed at the injected frame and preserved the diagnostic files.
 
 ## Per-layer transpose and tuning
 
@@ -214,3 +214,21 @@ The [recording check](../scripts/check-live.py) measures the F4 and G4 component
 | 48,000 | 256 | 0.01100 / 0.00980 | 0.00548 / 0.00488 | 261 | 0 / 0 |
 
 An earlier 48 kHz / 128-frame trial failed the original C4 continuity check. The recording contained 128 silent frames starting at frame 540,032, about 1.23 seconds after onset. A second 128-frame gap occurred at frame 747,264. The scene sequence began 9.34 seconds after onset and passed its individual checks. The graph recorded eight errors on the player and two on the recorder. The player reported zero output xruns and one late callback each on the surviving and replacement workers. The cause remains open. See [timing and diagnostics](#timing-and-diagnostics).
+
+## Per-scene recall settings
+
+On 30 December 2026 the [live test](../src/audio/play/performance.rs) at `9b664f4` opened a new player with the saved [schema 9 rack](project-storage.md#implemented-rack-snapshots). Scene 1 followed the rack's starting transpose of −2 with live transpose recall on. The original player saved at +12. In all four recordings the new player sounded C4 near 261 Hz from physical D4.
+
+After the [scene changes](#switching-prepared-scenes), scene 3 used its own starting transpose of zero with both recall options off. The test played C4 at the saved −18 dB, lowered Main to −30 dB and repeated the note. It then set live transpose to +7 and switched to scene 1. Physical C4 sounded F4 near 349 Hz, recalling the earlier +5. Returning to scene 3 brought back C4 near 261 Hz and the saved Main level.
+
+The [recording check](../scripts/check-live.py) compares the C4 amplitude at 261.63 Hz with the reference in scene 3. Each window lasts 180 ms and starts 60 ms after the attack. The allowed relative error is 5%.
+
+| Rate (Hz) | Frames | After −12 dB edit | On return | Late callbacks on survivor / replacement |
+|---:|---:|---:|---:|---:|
+| Expected | | 0.2512 | 1.0000 | |
+| 44,100 | 128 | 0.2512 | 0.9997 | 0 / 0 |
+| 44,100 | 256 | 0.2512 | 0.9998 | 0 / 0 |
+| 48,000 | 128 | 0.2512 | 1.0003 | 1 / 1 |
+| 48,000 | 256 | 0.2512 | 1.0000 | 0 / 0 |
+
+All four Debian runs passed with Nekobi 1.1.0, virtual ALSA inputs and a private PipeWire output. The longest near-silent stretch in the initial hold was one frame. The player reported zero output xruns. The earlier [128-frame gaps](#switching-prepared-scenes) remain unexplained. Physical hardware is still untested.

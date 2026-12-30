@@ -91,9 +91,36 @@ Repeat `--scene` once per scene. List the instruments by their order on the comm
 Hold a chord and a bass note, then type **`scene 2`**. The piano chord continues until you release the keys and pedal. New upper notes play the organ. The bass keeps playing without another attack. Type `scenes` to see the selected scene and `scene 1` to go back.
 
 - All working instruments keep running so that release tails can finish. A switch takes effect at an audio block boundary. If some instruments are offline, Rindra lists the skipped numbers. If none in the destination are ready, it keeps the previous scene. Use `retry N` for an offline instrument and play fresh notes.
-- Each scene remembers the direct Main levels and mutes of its members. For example, set `send 3 main -24` in scene 2 and switch back to hear scene 1's bass level. A shared instrument's new level also affects any notes still sounding on it. Masters, groups, Monitor sends and the console return are shared.
-- Switching resets temporary transpose to zero, cancels pending Learn and rearms Pickup. MIDI faders affect only the selected instruments. Selecting the current scene again leaves the performance alone.
-- A [saved rack](#save-and-reopen-a-rack) opens on scene 1. Omit `--scene` to use the saved list, or all instruments if the rack has no scenes. Giving new `--scene` options replaces the list for this launch. A startup `--send N main DB` edit applies to every scene containing instrument N.
+- By default each scene remembers the direct Main levels and mutes of its members. For example, set `send 3 main -24` in scene 2 and switch back to hear scene 1's bass level. A shared instrument's new level also affects any notes still sounding on it. Masters, groups, Monitor sends and the console return are shared.
+- Switching applies the incoming [scene settings](#configure-scene-recall), cancels pending Learn and rearms Pickup. MIDI faders affect only the selected instruments. Selecting the current scene again leaves the performance alone.
+- A [saved rack](#save-and-reopen-a-rack) opens on scene 1. Omit `--scene` to use the saved list, or all instruments if the rack has no scenes. Giving new `--scene` options replaces the list and resets the per-scene preferences for this launch. The global starting transpose stays in place. A startup `--send N main DB` edit applies to every scene containing instrument N.
+
+### Configure scene recall
+
+Set the global starting pitch with `--start-transpose N` in semitones from −48 to 48. It defaults to zero. Each scene can override that pitch and decide independently what to remember when you return. This example uses the [three-instrument setup](#switch-scenes).
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' \
+  --vst3 '/path/to/Piano.vst3' --keys 60 127 \
+  --vst3 '/path/to/Organ.vst3' --keys 60 127 \
+  --vst3 '/path/to/Bass.vst3' --keys 0 59 \
+  --scene 1,3 --scene 2,3 --start-transpose -2 \
+  --scene-setting 1 remember-transpose on \
+  --scene-setting 2 start 0 \
+  --scene-setting 2 remember-main off
+```
+
+Scene 1 opens two semitones down. Type `transpose 5` and switch to scene 2, which starts at concert pitch. Returning to scene 1 brings back +5 for fresh notes. Reopening the saved rack starts at −2 again.
+
+During playback, type `scenes` to review the settings. Use `scene N SETTING VALUE` to edit a scene without selecting it. Edits leave the current performance alone.
+
+| Example command | Effect on entry | Default |
+|---|---|---|
+| `scene 2 start 3` | Start three semitones up. Use `global` to follow the rack or `0` for concert pitch. | `global` |
+| `scene 2 remember-main off` | Restore saved direct Main levels and mutes. With `on`, restore the last levels used in that scene. | `on` |
+| `scene 2 remember-transpose on` | Restore the last live shift during this show. With `off`, use the configured starting pitch. | `off` |
+
+Turning off a recall option clears that part of a previous visit. If Main recall is off, [save the rack](#save-and-reopen-a-rack) and wait for **Saved rack** before leaving to keep an intentional level change. A failed save leaves the previous saved levels intact. Temporary `transpose` commands never change the saved starting pitch.
 
 ### Split a keyboard
 
@@ -131,7 +158,7 @@ To change the piano’s key during a song while keeping the organ at concert pit
 
 Type `transpose 2` while playing. The next middle C (60) sends D4 (62) to piano, C4 (60) to organ and C3 (48) to bass. The numeric setting replaces the global shift. Type `transpose 0` to reset the piano.
 
-Rindra checks physical keys and velocity before applying each shift. A pitch outside MIDI 0–127 skips only that layer. Held notes release at their original pitches. Saved modes survive reopening and worker retry. The live global shift resets on a scene change or reopen.
+Rindra checks physical keys and velocity before applying each shift. A pitch outside MIDI 0–127 skips only that layer. Held notes release at their original pitches. Saved modes survive reopening and worker retry. On a scene change, layers in global mode follow the incoming [transpose settings](#configure-scene-recall).
 
 Check the instrument’s tuning before performing. Rindra now handles a [sample rate issue in Nekobi 1.1.0 on Linux](design/live-vst3.md#nekobi-sample-rate-setup). It played in tune at 44.1 and 48 kHz in our tests. No transpose adjustment is needed.
 
@@ -263,11 +290,11 @@ To reopen it, provide the local output and all inputs used by the saved notes, p
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses, sends, levels and mutes accepted before the save command. Saving creates a new file and leaves the original intact. Racks with an explicit scene list use schema 8, which stores membership and direct Main settings for every scene. Other racks still use schema 7.
+The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses and sends, the current scene’s Main edits and the levels and mutes remembered for other scenes. Saving creates a new file and leaves the original intact. Explicit starting pitch or scene preferences use schema 9. Without these settings, a rack with scenes uses schema 8 and an ordinary rack uses schema 7.
 
 Racks from schemas 1–6 open with no MIDI fader assignments. Schemas 1–5 follow each layer's own pedal immediately. Schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
 
-Live transpose resets on open. Device IDs, buffer size, plugin locations, output assignments and the console input selection stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
+On open, scene 1 uses its configured starting pitch. Schemas 1–8 start at zero, remember Main levels and discard temporary transpose on a scene change. Device IDs, buffer size, plugin locations, output assignments and the console input selection stay local. Load only trusted racks and presets. Plugin state is vendor data and may reference private paths, libraries or licensed content. The plugin and its libraries must be installed separately.
 
 Rindra checks the class ID, vendor and version. A missing or ambiguous match stays offline. An offline layer keeps its saved patch when you save a copy. A new layer without a successful patch capture prevents saving the rack. Check the reported instrument, restore its bundle and retry it. An instrument that cannot capture state may still play. The preview captures patches during preparation and has no live editor, automatic drafts or overwrite command. See the [storage limits and verification](design/project-storage.md#implemented-rack-snapshots).
 
@@ -279,6 +306,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 |---|---|
 | `scenes` | List scenes by number, their instruments and the current selection. |
 | `scene 2` | [Switch to scene 2](#switch-scenes) for new notes. Held keys and sustain keep their original releases. |
+| `scene 2 remember-main off` | [Edit scene settings](#configure-scene-recall) without switching. This example restores saved Main levels on return. |
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
 | `learn N [FROM_DB TO_DB]` | [Learn a MIDI fader](#learn-a-main-fader) for instrument N on Main. Review the result, then use `learn confirm`, `learn replace` or `learn cancel`. |
 | `retry return` | Reopen the console input chosen at launch after an input failure. |
