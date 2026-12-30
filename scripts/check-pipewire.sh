@@ -139,9 +139,9 @@ PY
 if [[ $mode == --play ]]; then
     record keyboard
     RINDRA_TEST_PLAYER="$binary" timeout 60s cargo test --locked --release -p rindra \
-        --features audio,midi private_keyboard_performance -- --ignored --nocapture
+        --features audio,midi private_keyboard_performance -- --ignored --nocapture 2>&1 | tee "$tmp/player.log"
     finish_recording "$recorder"
-    python3 scripts/check-keyboard.py "$tmp/keyboard.f32"
+    python3 scripts/check-keyboard.py "$tmp/keyboard.f32" "$tmp/player.log"
 fi
 
 if [[ $mode == --vst3 ]]; then

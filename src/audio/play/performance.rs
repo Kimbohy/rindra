@@ -331,9 +331,16 @@ fn private_vst3_performance() {
     pause(300);
     signal(workers[2], "-KILL");
     pause(350);
+    let failed = super::tests::read_meters(&mut console, &mut lines, "main");
+    assert!(failed.contains("Instrument 1 · input 1 · L "));
+    assert!(failed.contains("Instrument 2 · input 2 · offline"));
+    assert!(failed.contains("Instrument 3 · input 2 · offline"));
     writeln!(console, "retry 2").unwrap();
     wait_for(&mut lines, "Instrument 2 rejoined");
     pause(250);
+    let rejoined = super::tests::read_meters(&mut console, &mut lines, "main");
+    assert!(rejoined.contains("Instrument 2 · input 2 · silent"));
+    assert!(rejoined.contains("Instrument 3 · input 2 · offline"));
     second.send(&[0x80, 72, 0]).unwrap();
     first.send(&[0xb0, 64, 100]).unwrap(); // Repeated down is not a new press.
     // Only layer 3 used to play 71. Retrying layer 2 must not widen its range.

@@ -1,7 +1,7 @@
 """Check a virtual performance recorded at 48 kHz by check-pipewire.sh."""
 from array import array
 from itertools import groupby
-from math import cos, hypot, pi, sin
+from math import cos, hypot, log10, pi, sin
 from pathlib import Path
 import sys
 
@@ -38,8 +38,16 @@ def classify(window):
     return "transition"
 
 
-windows = (classify(left[i:i+size]) for i in range(0, len(left)-size+1, size))
-stable = [label for label, run in groupby(windows) if len(list(run)) >= 5]
+windows = range(0, len(left) - size + 1, size)
+stable = []
+peaks = []
+for label, run in groupby(windows, lambda i: classify(left[i:i+size])):
+    offsets = list(run)
+    if len(offsets) >= 5:
+        stable.append(label)
+        # The middle window excludes gain ramps and note transitions.
+        i = offsets[len(offsets) // 2]
+        peaks.append(max(map(abs, left[i:i+size])))
 expected = [
     "silence", "A4", "both", "A5", "attenuated A5", "silence", "A5",
     "silence", "soft A5", "silence",
@@ -47,3 +55,25 @@ expected = [
 if stable != expected:
     sys.exit(f"Unexpected MIDI performance: {stable}")
 print("PASS monitor selection, live send and mute, sustain, overlap, unplug, panic, octave transpose, velocity and release")
+
+
+# Older recordings can still be checked without a player log.
+if len(sys.argv) == 2:
+    sys.exit(0)
+
+# Each stable state between startup and final release has one CLI reading.
+# The two recorded channels were checked for equality above.
+prefix = "Output phones · pair 1 (channels 1–2) · "
+readings = [line.removeprefix(prefix).removeprefix("muted · ")
+            for line in Path(sys.argv[2]).read_text().splitlines() if line.startswith(prefix)]
+if len(readings) != len(stable) - 2:
+    sys.exit(f"Expected one meter reading per performance state, got {readings}")
+for label, peak, reading in zip(stable[1:-1], peaks[1:-1], readings):
+    if peak == 0:
+        expected_level = "silent"
+    else:
+        db = 20 * log10(peak)
+        expected_level = f"L {db:.1f} dBFS · R {db:.1f} dBFS"
+    if reading != expected_level:
+        sys.exit(f"{label} recorded {expected_level}, meter reported {reading}")
+print(f"PASS {len(readings)} stereo meter readings match the recorded peaks")

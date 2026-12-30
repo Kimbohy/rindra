@@ -151,6 +151,31 @@ fn full_input_cannot_replay_old_audio_or_drop_another_keyboard() {
     assert!(!player.engine.is_connected(player.keyboards[0].connection));
 }
 
+// Read a complete snapshot before changing the sound being recorded.
+#[cfg(target_os = "linux")]
+pub(super) fn read_meters(
+    console: &mut std::process::ChildStdin,
+    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+    last_bus: &str,
+) -> String {
+    use std::io::Write;
+    writeln!(console, "meters").unwrap();
+    let end = format!("Output {last_bus} · pair ");
+    let mut report = String::new();
+    for line in lines {
+        let line = line.unwrap();
+        println!("{line}");
+        if line.starts_with("Meters ·") || !report.is_empty() {
+            report.push_str(&line);
+            report.push('\n');
+            if line.starts_with(&end) || line.starts_with("No recent audio block") {
+                return report;
+            }
+        }
+    }
+    panic!("Player exited during meter reading");
+}
+
 /// The script provisions and records the isolated stereo sink. Keep this
 /// separate from the tests that can run on an ordinary desktop.
 #[cfg(target_os = "linux")]
@@ -209,23 +234,40 @@ fn private_keyboard_performance() {
     pause(60);
     first.send(&[0x80, 69, 0]).unwrap();
     pause(300);
+    let held = read_meters(&mut console, &mut lines, "phones");
+    assert!(held.contains("MIDI 1 · Ch 1 · note off 69"));
+    assert!(held.contains("Instrument 1 · input 1 · L -32.0 dBFS"));
+    assert!(held.contains("Output main · unassigned"));
     second.send(&[0x9f, 81, 127]).unwrap();
     pause(350);
+    read_meters(&mut console, &mut lines, "phones");
     drop(first);
     pause(500);
+    let lost = read_meters(&mut console, &mut lines, "phones");
+    assert!(lost.contains("MIDI 1 · disconnected"));
+    assert!(lost.contains("Instrument 1 · input 1 · offline"));
     writeln!(console, "send 2 phones -20").unwrap();
     pause(300);
+    let quiet = read_meters(&mut console, &mut lines, "phones");
+    assert!(quiet.contains("Instrument 2 · input 2 · L -32.0 dBFS"));
     writeln!(console, "master phones mute").unwrap();
     pause(300);
+    let muted = read_meters(&mut console, &mut lines, "phones");
+    assert!(muted.contains("muted · silent"));
     writeln!(console, "send 2 phones 0").unwrap();
     writeln!(console, "master phones unmute").unwrap();
     pause(300);
+    read_meters(&mut console, &mut lines, "phones");
     writeln!(console, "panic").unwrap();
     pause(300);
+    let reset = read_meters(&mut console, &mut lines, "phones");
+    assert!(reset.contains("Instrument 2 · input 2 · silent"));
     writeln!(console, "transpose 12").unwrap();
     pause(100);
     second.send(&[0x9f, 69, 64]).unwrap();
     pause(300);
+    let soft = read_meters(&mut console, &mut lines, "phones");
+    assert!(soft.contains("MIDI 2 · Ch 16 · note on 69 · velocity 64"));
     second.send(&[0x9f, 69, 0]).unwrap();
     pause(250);
     writeln!(console, "quit").unwrap();
@@ -860,6 +902,18 @@ fn private_output_pairs() {
         ] {
             writeln!(console, "{command}").unwrap();
             pause();
+            let snapshot = read_meters(&mut console, &mut lines, "monitor");
+            for (bus, pair) in [("main", main), ("monitor", monitor)] {
+                let row = snapshot
+                    .lines()
+                    .find(|line| line.starts_with(&format!("Output {bus} · pair {pair} ")))
+                    .unwrap();
+                if command == format!("master {bus} mute") {
+                    assert!(row.ends_with("muted · silent"), "{row}");
+                } else {
+                    assert!(row.ends_with("L -32.0 dBFS · R -32.0 dBFS"), "{row}");
+                }
+            }
         }
         let disconnect = id == "pipewire:rindra-test-sink";
         if disconnect {
