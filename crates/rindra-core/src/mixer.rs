@@ -254,6 +254,15 @@ impl Engine {
             .is_some_and(|c| c.master.set_gain(gain, startup))
     }
 
+    /// The current mute target, including during the one-block gain ramp.
+    pub fn master_muted(&self, bus: Bus) -> Option<bool> {
+        self.mixer
+            .channels
+            .get(bus.index)
+            .filter(|channel| channel.kind == bus.kind)
+            .map(|channel| channel.master.muted)
+    }
+
     pub fn set_master_mute(&mut self, bus: Bus, muted: bool) -> bool {
         let startup = self.sample() == 0;
         let Some(channel) = self.mixer.channel_mut(bus) else {

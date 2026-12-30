@@ -1,6 +1,7 @@
 mod buttons;
 mod faders;
 mod learn;
+mod meters;
 mod scenes;
 
 use super::*;

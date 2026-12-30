@@ -88,7 +88,10 @@ fn masters_scale_only_their_own_sum_and_reject_invalid_levels() {
     let (main, monitor) = render(&mut e, piano, pad);
     assert_eq!(main, [[0.25, -0.125]; 2]);
     assert_eq!(monitor, [[0.5, -0.25]; 2]);
+    assert_eq!(e.master_muted(MONITOR), Some(false));
     e.set_master_mute(MONITOR, true);
+    assert_eq!(e.master_muted(MONITOR), Some(true));
+    assert_eq!(e.master_muted(MAIN), Some(false));
     let (audience, muted) = render(&mut e, piano, pad);
     assert_eq!(audience, main);
     assert_eq!(muted, [[0.25, -0.125], [0.0, 0.0]]);

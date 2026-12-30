@@ -152,6 +152,10 @@ impl MidiControls {
         })
     }
 
+    pub fn inputs(&self) -> impl Iterator<Item = (usize, &midi::ControlPort)> {
+        self.ports.iter().map(|(&input, port)| (input, port))
+    }
+
     pub fn panic(&self) -> &midi::Panic {
         &self.buttons.panic
     }

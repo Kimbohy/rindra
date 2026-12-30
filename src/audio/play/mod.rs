@@ -1,5 +1,6 @@
 //! Route each input to one or more independent instruments.
 mod capture;
+mod meters;
 mod mix;
 mod options;
 mod rack;
@@ -24,6 +25,8 @@ use synth::Synth;
 
 use rindra_transport::MAX_FRAMES;
 
+const OUTPUT_LIMIT: f32 = 0.25;
+
 #[derive(Default)]
 struct Controls {
     panic: midi::Panic,
@@ -33,6 +36,7 @@ struct Controls {
 }
 
 enum Action {
+    Meters,
     Mixer(String, u64),
     Transpose(i8),
     Save(PathBuf),
@@ -54,6 +58,11 @@ impl Controls {
             match line.trim() {
                 "quit" | "q" => break,
                 "panic" | "p" => self.panic.trigger(),
+                "meters" => {
+                    if actions.try_send(Action::Meters).is_err() {
+                        eprintln!("Busy. Try meters again.");
+                    }
+                }
                 cmd if matches!(
                     cmd.split_whitespace().next(),
                     Some("mix" | "master" | "send" | "learn" | "scene" | "scenes")
@@ -97,7 +106,7 @@ impl Controls {
                         }
                     }
                     _ => eprintln!(
-                        "Use scenes, scene N, mix, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
+                        "Use scenes, scene N, mix, meters, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
                     ),
                 },
             }
@@ -194,6 +203,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     show_capture(&capture);
     let mut recovery = recovery::Recovery::attach(&mut player);
     let mut faders = mix::Controller::attach(&mut player);
+    let mut meters = meters::Meters::attach(&mut player);
     let (actions, commands) = mpsc::sync_channel(8);
     let mut writer = rack::Writer::default();
     let console = controls.clone();
@@ -207,13 +217,14 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         "VST3 instruments · save FILE.rindra · retry N"
     };
     println!(
-        "{label} · type scenes, scene N, mix, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
+        "{label} · type scenes, scene N, mix, meters, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
     );
     stream::start(endpoint, player, |_| {
         if controls.failed.load(Ordering::Acquire) {
             return Err("Live render failed or callback exceeded the prepared size. Try a larger --frames value.".into());
         }
         inputs.poll()?;
+        meters.poll(Instant::now());
         faders.poll(&mut options);
         // Keep the saved levels stable between a recall request and its reply.
         if !faders.switching() {
@@ -228,6 +239,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             && let Ok(action) = commands.try_recv()
         {
             match action {
+                Action::Meters => println!("{}", meters.report(&options, Instant::now())),
                 Action::Transpose(shift) => controls.transpose.store(shift, Ordering::Release),
                 Action::RetryReturn => match &mut capture {
                     Some(session) => session.retry(),
@@ -320,6 +332,7 @@ struct Player {
     discard_through: Option<Instant>,
     recovery: Option<recovery::Port>,
     faders: Option<mix::Port>,
+    meters: Option<meters::Port>,
     capture: Option<capture::Port>,
 }
 
@@ -417,6 +430,7 @@ impl Player {
             discard_through: None,
             recovery: None,
             faders: None,
+            meters: None,
             capture: None,
         })
     }
@@ -609,6 +623,7 @@ impl Player {
         let console = self.capture.as_mut().and_then(|port| port.block(frames));
         self.engine
             .mix_outputs(start, blocks, frames, console, outputs)?;
+        self.publish_meters(now, frames);
         self.apply_replacement();
         Ok(())
     }
@@ -634,8 +649,8 @@ impl Render for Player {
         for feed in &self.feeds {
             let left = feed.pair.first();
             for (out, &[l, r]) in data.chunks_exact_mut(self.channels).zip(&feed.samples) {
-                out[left] = T::from_sample(l.clamp(-0.25, 0.25));
-                out[left + 1] = T::from_sample(r.clamp(-0.25, 0.25));
+                out[left] = T::from_sample(l.clamp(-OUTPUT_LIMIT, OUTPUT_LIMIT));
+                out[left + 1] = T::from_sample(r.clamp(-OUTPUT_LIMIT, OUTPUT_LIMIT));
             }
         }
     }

@@ -1,5 +1,5 @@
 //! Bounded CC capture for absolute faders and momentary buttons. Only the control thread changes subscriptions.
-use super::{CAPACITY, Writer};
+use super::{CAPACITY, Writer, activity::Activity};
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -119,12 +119,14 @@ impl Learn {
 
 #[derive(Default)]
 pub(super) struct Controls {
+    pub(super) activity: Arc<Activity>,
     input: usize,
     learn: Learn,
     writers: Vec<ControlWriter>,
 }
 
 pub(crate) struct ControlPort {
+    activity: Arc<Activity>,
     lost: Arc<AtomicBool>,
     spare: Vec<ControlReader>,
 }
@@ -171,6 +173,7 @@ impl Writer {
             });
         }
         ControlPort {
+            activity: self.controls.activity.clone(),
             lost: self.lost.clone(),
             spare,
         }
@@ -222,6 +225,13 @@ impl Writer {
 }
 
 impl ControlPort {
+    pub fn activity(&self, now: std::time::Instant, window: std::time::Duration) -> String {
+        if self.lost() {
+            return "disconnected".into();
+        }
+        self.activity.describe(now, window)
+    }
+
     pub fn lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
     }

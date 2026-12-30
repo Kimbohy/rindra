@@ -307,6 +307,7 @@ mod tests {
         .unwrap();
         let mut mixer = Controller::attach(&mut player);
         let mut recovery = Recovery::attach(&mut player);
+        let mut meters = crate::audio::play::meters::Meters::attach(&mut player);
         let (new, mut replacement) = simulated(8);
         let mut endpoint = Some(Box::new(new));
         let now = Instant::now();
@@ -386,6 +387,18 @@ mod tests {
                     _ => &[],
                 };
                 assert_eq!(events, expected, "replacement block {i}");
+            }
+            if matches!(i, 11 | 12 | 15) {
+                let report = meters.report(&options, now);
+                let expected = match i {
+                    11 => "offline",
+                    12 => "silent",
+                    _ => "L -6.0 dBFS · R -6.0 dBFS",
+                };
+                assert!(
+                    report.contains(&format!("Instrument 2 · input 1 · {expected}")),
+                    "{report}"
+                );
             }
             if i > 0 {
                 // A fresh attack at 14 returns one block later through the

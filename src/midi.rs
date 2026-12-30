@@ -1,6 +1,8 @@
 //! Device discovery and liveness belong to the control thread. Each input
 //! callback owns its producers and never waits for a reader.
 #[cfg(feature = "audio")]
+mod activity;
+#[cfg(feature = "audio")]
 mod buttons;
 #[cfg(feature = "audio")]
 pub(crate) use buttons::{Button, Buttons, Panic};
@@ -85,6 +87,8 @@ impl Writer {
         if self.lost.load(Ordering::Acquire) {
             return;
         }
+        #[cfg(feature = "audio")]
+        self.controls.activity.record(at, bytes);
         #[cfg(feature = "audio")]
         if let &[status @ 0xb0..=0xbf, cc @ 0..=119, position @ 0..=127] = bytes
             && cc != 64
