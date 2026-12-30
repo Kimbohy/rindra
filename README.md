@@ -59,7 +59,7 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 
 | Layer option | Meaning | Default |
 |---|---|---|
-| `--input N` | Select a note input by position in the command, starting at 1. Inputs can also supply sustain or a fader. You can reserve the last input for [MIDI Learn](#learn-a-main-fader). | 1 |
+| `--input N` | Select a note input by position in the command, starting at 1. Inputs can also supply sustain, faders or [scene buttons](#switch-scenes-with-midi-buttons). You can reserve the last input for [MIDI Learn](#learn-a-main-fader). | 1 |
 | `--pedal SOURCE` | Follow the layer's `own` input, select input N or choose `off` to ignore sustain | `own` |
 | `--pedal-entry MODE` | On scene entry or retry, follow a held pedal (`immediate`) or wait for a new press (`next`) | `immediate` |
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
@@ -94,6 +94,23 @@ Hold a chord and a bass note, then type **`scene 2`**. The piano chord continues
 - By default each scene remembers the direct Main levels and mutes of its members. For example, set `send 3 main -24` in scene 2 and switch back to hear scene 1's bass level. A shared instrument's new level also affects any notes still sounding on it. Masters, groups, Monitor sends and the console return are shared.
 - Switching applies the incoming [scene settings](#configure-scene-recall), cancels pending Learn and rearms Pickup. MIDI faders affect only the selected instruments. Selecting the current scene again leaves the performance alone.
 - A [saved rack](#save-and-reopen-a-rack) opens on scene 1. Omit `--scene` to use the saved list, or all instruments if the rack has no scenes. Giving new `--scene` options replaces the list and resets the per-scene preferences for this launch. The global starting transpose stays in place. A startup `--send N main DB` edit applies to every scene containing instrument N.
+
+### Switch scenes with MIDI buttons
+
+Set the pedal or button to send a **momentary CC**. Use `--scene-cc INPUT CHANNEL CC next|previous|N` once per button. Here the keyboard is input 1. A foot controller on input 2 sends CCs 80, 81 and 82 on channel 16 for Next, Previous and a jump to scene 1.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'KEYBOARD_ID' 'FOOT_ID' \
+  --vst3 '/path/to/Piano.vst3' --vst3 '/path/to/Organ.vst3' \
+  --scene 1 --scene 1,2 --scene 2 \
+  --scene-cc 2 16 80 next --scene-cc 2 16 81 previous --scene-cc 2 16 82 1
+```
+
+- A value of 64–127 triggers one press. Send 0–63 to release before pressing again. Repeated down messages have no effect. Next stops at the last scene and Previous stops at the first.
+- Each press uses the same rules as `scene N`. Two quick presses run in order. If a destination has no ready instruments, the current scene stays selected and the next press of that button tries again.
+- For a button on the keyboard, use input 1 and omit the extra ID. Choose channel 1–16 and CC 0–119 except sustain (64). Each input, channel and CC combination can have one scene action. It cannot also control a Main fader.
+- Type `scenes` to review the assignments. [Saving](#save-and-reopen-a-rack) keeps them. Reopen with the same inputs in order, including a dedicated foot controller. Omit `--controller` for an assigned input.
+- On reopen, omit `--scene-cc` to keep the saved buttons, supply the complete replacement list or use `--scene-cc off` to clear them. Omit unused trailing input IDs. The assigned input positions must stay consecutive. If you replace the scene list, check that every direct button still points to the intended scene number.
 
 ### Configure scene recall
 
@@ -234,7 +251,7 @@ While playing, type **`learn 1`** and press Enter. Move an absolute MIDI knob or
 
 Learn requires a direct send to Main. Each instrument can have one assignment, so either confirmation command replaces its previous control. To link a second instrument in reverse, type `learn 2 0 -24`, move the same fader and type `learn confirm`. The two numbers set dB at positions 0 and 127. Omitting them keeps that instrument's range or starts a new assignment at −24 to 0 dB.
 
-During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Changing scenes or losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64). Set the hardware to absolute mode first.
+During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Changing scenes or losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64) and [assigned scene buttons](#switch-scenes-with-midi-buttons). Scene buttons stay active during Learn. Set the fader to absolute mode first.
 
 Every open input can supply a fader. For a separate controller with no assignments yet, list it last and give its position with `--controller N` when creating or reopening a VST3 rack.
 
@@ -283,14 +300,14 @@ If the input goes offline, instruments keep playing. Check the connection and ty
 
 While playing VST3 instruments, type **save Sunday Session.rindra** and press Enter. Use the path as written, without shell quotes. Wait for **Saved rack**. Each save creates a new file. Choose a different name to keep another version.
 
-To reopen it, provide the local output and all inputs used by the saved notes, pedals and faders in their original order. Use the usual plugin folders or specify one or more trusted locations by repeating the search option.
+To reopen it, provide the local output and all inputs used by the saved notes, pedals, faders and scene buttons in their original order. Use the usual plugin folders or specify one or more trusted locations by repeating the search option.
 
 ```sh
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra'
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses and sends, the current scene’s Main edits and the levels and mutes remembered for other scenes. Saving creates a new file and leaves the original intact. Explicit starting pitch or scene preferences use schema 9. Without these settings, a rack with scenes uses schema 8 and an ordinary rack uses schema 7.
+The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses and sends, the current scene’s Main edits and the levels and mutes remembered for other scenes. Saving creates a new file and leaves the original intact. Racks with MIDI scene buttons use schema 10. Earlier racks open with no buttons assigned. Without buttons, explicit starting pitch or scene preferences use schema 9, a scene list alone uses schema 8 and an ordinary rack uses schema 7.
 
 Racks from schemas 1–6 open with no MIDI fader assignments. Schemas 1–5 follow each layer's own pedal immediately. Schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
 
@@ -304,7 +321,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 
 | Command | Result |
 |---|---|
-| `scenes` | List scenes by number, their instruments and the current selection. |
+| `scenes` | List scenes, their instruments, recall settings, the current selection and MIDI buttons. |
 | `scene 2` | [Switch to scene 2](#switch-scenes) for new notes. Held keys and sustain keep their original releases. |
 | `scene 2 remember-main off` | [Edit scene settings](#configure-scene-recall) without switching. This example restores saved Main levels on return. |
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |

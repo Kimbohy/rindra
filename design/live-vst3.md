@@ -27,7 +27,7 @@ RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 
 The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with Kars 1.1.0. It varies block lengths, sends notes, CC64 and releases, resets the generation, verifies silence and plays a fresh note. Both DPF plugins logged an assertion for controller number 130 during mapping discovery. The adapter queries this number for program changes. Neither worker exited during these tests. The checks do not establish that the instruments respond musically to sustain.
 
-The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds physical D4 above that threshold. The [configured start of −2](#per-scene-recall-settings) makes it sound C4. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry), [MIDI faders](#main-fader-pickup), [MIDI Learn](#learning-a-main-fader) and [scene changes](#switching-prepared-scenes). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
+The [live test](../src/audio/play/performance.rs) runs the actual CLI with two virtual keyboards and a third ALSA input for [scene buttons](#midi-scene-buttons) on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds physical D4 above that threshold. The [configured start of −2](#per-scene-recall-settings) makes it sound C4. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry), [MIDI faders](#main-fader-pickup), [MIDI Learn](#learning-a-main-fader) and held notes across [scene changes](#switching-prepared-scenes). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
 
 ## Original recorded results
 
@@ -232,3 +232,20 @@ The [recording check](../scripts/check-live.py) compares the C4 amplitude at 261
 | 48,000 | 256 | 0.2512 | 1.0000 | 0 / 0 |
 
 All four Debian runs passed with Nekobi 1.1.0, virtual ALSA inputs and a private PipeWire output. The longest near-silent stretch in the initial hold was one frame. The player reported zero output xruns. The earlier [128-frame gaps](#switching-prepared-scenes) remain unexplained. Physical hardware is still untested.
+
+## MIDI scene buttons
+
+On 30 December 2026 the [live test](../src/audio/play/performance.rs) at `8a6dd04` saved a [schema 10 rack](project-storage.md#implemented-rack-snapshots) with a third virtual ALSA input dedicated to [scene selection](../README.md#switch-scenes-with-midi-buttons). A new player opened the rack with all three input IDs and no button options. All buttons used channel 16.
+
+- During Main fader Learn, CC 80 sent 64 then 127 under a held F4. Learn cancelled and scene 2 stayed selected through the second down value. A new C4 attack was silent there. Sending 63, 127 and 0 on CC 80 under a held G4 selected scene 3. The [continuity check](#switching-prepared-scenes) passed across both changes.
+- The console's request for offline scene 4 kept scene 3 active. After a −12 dB edit and a live transpose change, two quick CC 81 presses selected scene 2 at −2 then scene 1 at +5. Physical C4 sounded F4 near 349 Hz.
+- CC 82 selected scene 3 directly. Physical C4 sounded near 261 Hz at its saved level. The ratios below use the same [reference and measurement windows](#per-scene-recall-settings) as the console test.
+
+| Rate (Hz) | Frames | After −12 dB edit | Direct return | Late callbacks on survivor / replacement |
+|---:|---:|---:|---:|---:|
+| 44,100 | 128 | 0.2512 | 0.9997 | 0 / 0 |
+| 44,100 | 256 | 0.2511 | 0.9997 | 0 / 0 |
+| 48,000 | 128 | 0.2511 | 0.9998 | 1 / 1 |
+| 48,000 | 256 | 0.2512 | 1.0000 | 0 / 0 |
+
+All four private PipeWire runs passed on Debian with Nekobi 1.1.0. The longest near-silent stretch during the initial hold was two frames. The player reported zero output xruns. Controller loss and queued presses have [simulated coverage](../src/audio/play/tests/buttons.rs). Physical foot controllers and their latency remain untested.
