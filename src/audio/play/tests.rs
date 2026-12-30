@@ -269,10 +269,7 @@ impl SimulatedRack {
         let (mut inputs, readers): (Vec<_>, Vec<_>) =
             options.ids.iter().map(|_| midi::pipe()).unzip();
         for (i, writer) in inputs.iter_mut().enumerate() {
-            options.midi_faders.connect(i, writer);
-            options
-                .buttons
-                .connect(i, writer, options.mix.scene_sources());
+            options.midi_controls.connect(i, writer, &options.mix);
         }
         let (instruments, workers): (Vec<_>, Vec<_>) = options
             .layers

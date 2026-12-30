@@ -1,6 +1,6 @@
 //! Scenes share prepared instruments. The saved levels stay separate from
 //! edits remembered for the show. Rack indices are zero-based.
-use super::{Change, Level, MidiFaders, Mix, Routing, Send};
+use super::{Change, Level, MidiControls, Mix, Routing, Send};
 use crate::audio::play::options::Options;
 use rindra_core::Engine;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -210,7 +210,7 @@ impl Mix {
         index: usize,
         previous_transpose: i8,
         routing: &mut Routing,
-        faders: &mut MidiFaders,
+        controls: &mut MidiControls,
     ) {
         self.remember(previous_transpose);
         self.current = index;
@@ -223,7 +223,7 @@ impl Mix {
             change.gain = level.linear().expect("validated Main gain");
             change.muted = level.muted;
         }
-        faders.scene_changed(self);
+        controls.scene_changed(self);
     }
 
     pub fn show_scenes(&self, routing: &Routing) {
@@ -333,7 +333,7 @@ impl Switches {
             index,
             previous_transpose,
             &mut options.routing,
-            &mut options.midi_faders,
+            &mut options.midi_controls,
         );
         println!(
             "Scene {number} selected · {} of {} active · transpose {transpose}",

@@ -1,7 +1,7 @@
 //! Immutable rack snapshots. No hardware identifiers, paths or live MIDI.
 //! A saved document cannot direct the host to load a particular executable.
 use super::{
-    mix::{MainFader, MidiFaders, Mix},
+    mix::{MainFader, MidiControls, Mix},
     options::Spec,
     response::Response,
     sustain::Sustain,
@@ -260,8 +260,8 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             },
         });
     }
-    Spec::input_count(&specs, &mix)?;
-    MidiFaders::prepare(&specs, &mix, specs.len())?;
+    Spec::input_count(&specs, mix.scene_sources())?;
+    MidiControls::prepare(&specs, &mix, specs.len())?;
     Ok((specs, mix))
 }
 
@@ -884,7 +884,7 @@ mod tests {
         let old = options.layers[0].main_fader;
         let (_keys, notes) = crate::midi::pipe();
         let (mut surface, reader) = crate::midi::pipe();
-        options.midi_faders.connect(1, &mut surface);
+        options.midi_controls.connect(1, &mut surface, &options.mix);
         let mut player = Player::new(
             48000,
             vec![notes, reader],
@@ -945,7 +945,7 @@ mod tests {
         }
         let (_keys, notes) = crate::midi::pipe();
         let (mut surface, reader) = crate::midi::pipe();
-        options.midi_faders.connect(1, &mut surface);
+        options.midi_controls.connect(1, &mut surface, &options.mix);
         let mut player = Player::new(
             48000,
             vec![notes, reader],
@@ -985,7 +985,7 @@ mod tests {
             assert_eq!(before.main_fader, after.main_fader);
         }
         let (mut fresh, _reader) = crate::midi::pipe();
-        reopened.midi_faders.connect(1, &mut fresh);
+        reopened.midi_controls.connect(1, &mut fresh, &reopened.mix);
         send(&mut fresh, &[127, 110]);
         mixer.poll(&mut reopened);
         assert_eq!(reopened.mix, expected);

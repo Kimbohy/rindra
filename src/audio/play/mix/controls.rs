@@ -155,14 +155,17 @@ impl Controller {
         self.scenes.poll(options);
         if !self.switching() {
             options
-                .midi_faders
+                .midi_controls
                 .poll(&mut options.mix, &mut options.routing, &mut self.edits);
             // Leave the reply poll free for console actions and save completion,
             // even when a controller sends presses continuously.
             if !awaiting_reply
-                && let Some(assignment) = options.buttons.take(std::time::Instant::now())
-                && let Some((index, input)) = options.mix.button_destination(assignment)
-                && let Err(error) = self.scenes.request(options, index, Some(input))
+                && let Some(source) = options
+                    .midi_controls
+                    .buttons
+                    .take(std::time::Instant::now())
+                && let Some(index) = options.mix.button_destination(source)
+                && let Err(error) = self.scenes.request(options, index, Some(source.input))
             {
                 eprintln!("{error}");
             }
@@ -193,12 +196,12 @@ impl Controller {
             }
             ["learn", args @ ..] => {
                 return options
-                    .midi_faders
-                    .command(&mut options.layers, &options.mix, args);
+                    .midi_controls
+                    .command(&mut options.layers, &mut options.mix, args);
             }
             ["mix"] => {
                 options.mix.show(&options.routing);
-                options.midi_faders.show(&options.mix);
+                options.midi_controls.show(&options.mix);
                 return Ok(());
             }
             ["master", bus, value] => (None, *bus, *value),
@@ -224,7 +227,7 @@ impl Controller {
         *change = update;
         *level = next;
         if !matches!(value, "mute" | "unmute") {
-            options.midi_faders.edited(&options.mix, index);
+            options.midi_controls.edited(&options.mix, index);
         }
         if let Some(from) = from {
             println!("{from} → {to} · {next}");

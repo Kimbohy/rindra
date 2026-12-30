@@ -1,5 +1,5 @@
 use super::capture::Request;
-use super::mix::{MainFader, MidiFaders, Mix, Routing, SceneButton, Setup};
+use super::mix::{MainFader, MidiControls, Mix, Routing, SceneButton, Setup};
 use super::response::Response;
 use super::sustain::{Entry, PedalSource, Sustain};
 use crate::audio::stream::Pair;
@@ -15,8 +15,7 @@ pub(super) struct Options<'a> {
     pub roots: Vec<PathBuf>,
     pub mix: Mix,
     pub routing: Routing,
-    pub midi_faders: MidiFaders,
-    pub buttons: crate::midi::Buttons,
+    pub midi_controls: MidiControls,
 }
 
 #[derive(Clone)]
@@ -57,9 +56,12 @@ impl Spec {
     pub const ALL_KEYS: [u8; 2] = [0, 127];
 
     // Include dedicated controllers in the input order on reopen.
-    pub fn input_count(layers: &[Self], mix: &Mix) -> Result<usize, &'static str> {
+    pub fn input_count(
+        layers: &[Self],
+        buttons: impl Iterator<Item = crate::midi::Source>,
+    ) -> Result<usize, &'static str> {
         let mut used = [false; crate::midi::MAX_INPUTS];
-        for source in mix.scene_sources() {
+        for source in buttons {
             *used
                 .get_mut(source.input)
                 .ok_or("Scene button input is out of range.")? = true;
@@ -364,7 +366,7 @@ impl<'a> Options<'a> {
             mix.set_buttons(buttons);
         }
         if !layers.is_empty() {
-            let count = Spec::input_count(&layers, &mix)?;
+            let count = Spec::input_count(&layers, mix.scene_sources())?;
             // A spare controller can be opened before its first CC is known.
             // Keep it last so a save before confirmation has no input gap.
             if controller.is_some_and(|index| index != count) {
@@ -408,7 +410,7 @@ impl<'a> Options<'a> {
             mix.set_scene(number, key, value)?;
         }
         let routing = mix.resolve(instruments, &pairs)?;
-        let midi_faders = MidiFaders::prepare(&layers, &mix, instruments)?;
+        let midi_controls = MidiControls::prepare(&layers, &mix, instruments)?;
         if capture_pair.is_some() && capture_id.is_none() {
             return Err("Use --return-pair with --return AUDIO_ID.".into());
         }
@@ -427,8 +429,7 @@ impl<'a> Options<'a> {
             roots,
             mix,
             routing,
-            midi_faders,
-            buttons: Default::default(),
+            midi_controls,
         })
     }
 }

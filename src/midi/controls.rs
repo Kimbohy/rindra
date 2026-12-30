@@ -1,4 +1,4 @@
-//! Bounded absolute CC capture. Only the control thread changes subscriptions.
+//! Bounded CC capture for absolute faders and momentary buttons. Only the control thread changes subscriptions.
 use super::{CAPACITY, Writer};
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,11 @@ impl std::fmt::Display for Source {
 // All input callbacks compete for the same first CC. The upper word is a
 // generation (odd while learning). The lower word holds one-based input,
 // channel, CC and latest position. Zero input means no candidate yet.
+// The top bit of the input byte selects press-only capture in the same
+// atomic operation that arms Learn (there are at most eight inputs).
+const BUTTON: u64 = 1 << 31;
+const CANDIDATE: u64 = BUTTON - 1;
+
 #[derive(Clone, Default)]
 pub(crate) struct Learn(Arc<AtomicU64>);
 
@@ -54,6 +59,10 @@ impl Learn {
 
     pub fn arm(&self) {
         self.0.fetch_add(1 << 32, Ordering::AcqRel);
+    }
+
+    pub fn arm_button(&self) {
+        self.0.fetch_add((1 << 32) | BUTTON, Ordering::AcqRel);
     }
 
     pub fn candidate(&self) -> Option<(Source, u8)> {
@@ -70,32 +79,29 @@ impl Learn {
     }
 
     fn decode(word: u64) -> Option<(Source, u8)> {
-        let [input, channel, cc, position] = (word as u32).to_be_bytes();
+        let [input, channel, cc, position] = ((word & CANDIDATE) as u32).to_be_bytes();
         let input = usize::from(input.checked_sub(1)?);
         Some((Source { input, channel, cc }, position))
     }
 
-    fn observe(&self, input: usize, channel: u8, cc: u8, position: u8) -> Option<u32> {
-        let word = self.0.load(Ordering::Acquire);
-        let generation = (word >> 32) as u32;
-        if generation % 2 == 1 {
-            let value = u32::from_be_bytes([input as u8 + 1, channel, cc, position]);
-            if word as u32 == 0 || word as u32 >> 8 == value >> 8 {
-                // Each input has one producer. Failure means another input
-                // won or the user ended this capture. Never retry in MIDI.
-                let next = (u64::from(generation) << 32) | u64::from(value);
-                if self
-                    .0
-                    .compare_exchange(word, next, Ordering::AcqRel, Ordering::Acquire)
-                    .is_ok()
-                {
-                    // Its latest position is already in the latch. Even a
-                    // long candidate sweep needs no queue slots.
-                    return None;
-                }
+    fn observe(&self, word: u64, source: Source, position: u8, eligible: bool) -> bool {
+        let selected = (word & CANDIDATE) as u32;
+        let value =
+            u32::from_be_bytes([source.input as u8 + 1, source.channel, source.cc, position]);
+        if selected == 0 {
+            if !eligible {
+                return false;
             }
+        } else if selected >> 8 != value >> 8 {
+            return false;
         }
-        Some(generation)
+        // Only one callback writes a given source. If Learn ended during
+        // this update, consume the candidate anyway so it cannot fire live.
+        let next = (word & !CANDIDATE) | u64::from(value);
+        self.0
+            .compare_exchange(word, next, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            || selected != 0
     }
 }
 
@@ -157,15 +163,36 @@ impl Writer {
             spare,
         }
     }
-}
 
-impl Controls {
-    pub(super) fn capture(&mut self, channel: u8, cc: u8, position: u8) {
-        let Some(generation) = self.learn.observe(self.input, channel, cc, position) else {
-            return;
+    pub(super) fn capture_cc(&mut self, at: std::time::Instant, channel: u8, cc: u8, position: u8) {
+        let source = Source {
+            input: self.controls.input,
+            channel,
+            cc,
         };
+        let learn = &self.controls.learn;
+        let word = learn.0.load(Ordering::Acquire);
+        let generation = (word >> 32) as u32;
+        let button_learn = word & BUTTON != 0;
+        if let Some(buttons) = &mut self.buttons {
+            let (revision, pressed) = buttons.update(channel, cc, position);
+            // Button Learn gets first choice of a fresh press, even on an
+            // existing mapping. Other assigned buttons still work in review.
+            if button_learn && learn.observe(word, source, position, pressed) {
+                return;
+            }
+            if revision != 0 {
+                if pressed {
+                    buttons.push(at, channel, cc, revision);
+                }
+                return;
+            }
+        }
+        if !button_learn && generation % 2 == 1 && learn.observe(word, source, position, true) {
+            return;
+        }
         let key = u16::from_be_bytes([channel, cc]);
-        for writer in &mut self.writers {
+        for writer in &mut self.controls.writers {
             if writer.key.load(Ordering::Acquire) == key {
                 let motion = Motion {
                     key,

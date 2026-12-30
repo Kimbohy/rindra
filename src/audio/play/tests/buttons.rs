@@ -1,3 +1,5 @@
+mod learn;
+
 use super::*;
 use Message::{NoteOff, NoteOn, Sustain};
 

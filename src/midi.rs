@@ -89,14 +89,7 @@ impl Writer {
         if let &[status @ 0xb0..=0xbf, cc @ 0..=119, position @ 0..=127] = bytes
             && cc != 64
         {
-            let channel = (status & 15) + 1;
-            if !self
-                .buttons
-                .as_mut()
-                .is_some_and(|buttons| buttons.capture(at, channel, cc, position))
-            {
-                self.controls.capture(channel, cc, position);
-            }
+            self.capture_cc(at, (status & 15) + 1, cc, position);
             return;
         }
         if let Some((channel, message)) = decode(bytes)

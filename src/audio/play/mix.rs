@@ -8,7 +8,7 @@ mod settings;
 use crate::audio::stream::Pair;
 pub(super) use buttons::SceneButton;
 pub(super) use controls::{Controller, Port, Setup};
-pub(super) use faders::{MainFader, MidiFaders};
+pub(super) use faders::{MainFader, MidiControls};
 use rindra_core::{Bus, BusKind, Engine, MixPlan, MixSource};
 pub(super) use scenes::Recall;
 use serde::{Deserialize, Serialize};

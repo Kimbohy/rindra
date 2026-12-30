@@ -1,18 +1,25 @@
-//! One pending Main assignment. Only confirmed mappings reach the rack.
-use super::{MainFader, MidiFaders, Mix, Spec, Target};
+//! One pending Main fader or scene button. Only confirmed mappings reach the rack.
+use super::super::buttons::Action;
+use super::{MainFader, MidiControls, Mix, Spec, Target};
+use crate::midi::Source;
+
+enum Proposal {
+    Main(Target),
+    Scene(Action),
+}
 
 pub(super) struct Draft {
-    target: Target,
+    target: Proposal,
     previewed: bool,
 }
 
-const USAGE: &str = "Use learn N [FROM_DB TO_DB], learn confirm, learn replace or learn cancel.";
+const USAGE: &str = "Use learn N [FROM_DB TO_DB], learn scene next|previous|N, learn confirm, learn replace or learn cancel.";
 
-impl MidiFaders {
+impl MidiControls {
     pub(in crate::audio::play::mix) fn command(
         &mut self,
         layers: &mut [Spec],
-        mix: &Mix,
+        mix: &mut Mix,
         args: &[&str],
     ) -> Result<(), &'static str> {
         match args {
@@ -22,17 +29,26 @@ impl MidiFaders {
                 Ok(())
             }
             ["confirm" | "replace"] => self.confirm(layers, mix, args[0] == "replace"),
+            _ if self.draft.is_some() => {
+                Err("Already learning. Type learn cancel before choosing another target.")
+            }
+            ["scene", name] => {
+                let action = Action::parse(name)?;
+                action.validate(mix)?;
+                self.draft = Some(Draft {
+                    target: Proposal::Scene(action),
+                    previewed: false,
+                });
+                self.learn.arm_button();
+                println!("MIDI Learn armed · {action} · press a scene button or type learn cancel");
+                Ok(())
+            }
             [number] | [number, _, _] => {
                 let number = number
                     .parse::<usize>()
                     .ok()
                     .filter(|n| (1..=self.instruments).contains(n))
                     .ok_or(USAGE)?;
-                if self.draft.is_some() {
-                    return Err(
-                        "Already learning. Type learn cancel before choosing another target.",
-                    );
-                }
                 let instrument = number - 1;
                 let current = self.controls.iter().find_map(|(source, control)| {
                     let target = control
@@ -54,7 +70,7 @@ impl MidiFaders {
                     old.show(mix);
                 }
                 self.draft = Some(Draft {
-                    target,
+                    target: Proposal::Main(target),
                     previewed: false,
                 });
                 self.learn.arm();
@@ -69,12 +85,16 @@ impl MidiFaders {
 
     pub(super) fn preview(&self, mix: &Mix) {
         let Some(draft) = &self.draft else { return };
-        let target = &draft.target;
         let Some((source, position)) = self.learn.candidate() else {
-            println!(
-                "MIDI Learn · waiting for a fader for instrument {}",
-                target.instrument + 1
-            );
+            match &draft.target {
+                Proposal::Main(target) => println!(
+                    "MIDI Learn · waiting for a fader for instrument {}",
+                    target.instrument + 1
+                ),
+                Proposal::Scene(action) => {
+                    println!("MIDI Learn · waiting for a press for {action}")
+                }
+            }
             return;
         };
         println!("MIDI Learn detected · {source} · position {position}");
@@ -83,9 +103,25 @@ impl MidiFaders {
             for linked in &control.targets {
                 linked.show(mix);
             }
+        } else if let Some(action) = mix.button_action(source) {
+            println!("Existing scene button · {action}");
         } else {
             println!("No existing assignments for this control.");
         }
+        let target = match &draft.target {
+            Proposal::Scene(action) => {
+                println!("Proposed scene button · {source} → {action}");
+                if self.controls.contains_key(&source) || mix.button_action(source).is_some() {
+                    println!(
+                        "Type learn replace to remove the existing assignments or learn cancel."
+                    );
+                } else {
+                    println!("Type learn confirm to assign this button or learn cancel.");
+                }
+                return;
+            }
+            Proposal::Main(target) => target,
+        };
         let level = mix.sends[target.send].level;
         println!(
             "Proposed · {} → main · {level} · {} to {} dB",
@@ -136,7 +172,7 @@ impl MidiFaders {
         }
     }
 
-    fn finish(&mut self, mix: &Mix) -> Target {
+    fn finish(&mut self, mix: &Mix) -> Option<Proposal> {
         if let Some((source, position)) = self.learn.finish()
             && let Some(control) = self.controls.get_mut(&source)
         {
@@ -148,13 +184,13 @@ impl MidiFaders {
                 control.rearm(mix, physical);
             }
         }
-        self.draft.take().expect("active MIDI Learn").target
+        self.draft.take().map(|draft| draft.target)
     }
 
     fn confirm(
         &mut self,
         layers: &mut [Spec],
-        mix: &Mix,
+        mix: &mut Mix,
         replace: bool,
     ) -> Result<(), &'static str> {
         let Some(draft) = &self.draft else {
@@ -167,7 +203,17 @@ impl MidiFaders {
             self.finish(mix);
             return Err("MIDI Learn cancelled · controller disconnected.");
         }
-        let target = &draft.target;
+        let target = match &draft.target {
+            Proposal::Scene(action) => {
+                if !replace
+                    && (self.controls.contains_key(&source) || mix.button_action(source).is_some())
+                {
+                    return Err("Control already assigned. Type learn replace or learn cancel.");
+                }
+                return self.assign_button(layers, mix, source, *action);
+            }
+            Proposal::Main(target) => target,
+        };
         let instrument = target.instrument;
         // Sine instruments have live targets only. In a VST3 rack, moving the
         // last assignment off a dedicated input could leave a gap on reopen.
@@ -180,7 +226,7 @@ impl MidiFaders {
                 from_db: target.from_db,
                 to_db: target.to_db,
             };
-            if let Err(error) = Spec::input_count(layers, mix) {
+            if let Err(error) = Spec::input_count(layers, mix.scene_sources()) {
                 layers[instrument].main_fader = old;
                 return Err(error);
             }
@@ -215,7 +261,9 @@ impl MidiFaders {
             control.reader = Some(port.watch(source.channel, source.cc));
         }
         // Arm the subscription before switching back to live movement.
-        let mut target = self.finish(mix);
+        let Some(Proposal::Main(mut target)) = self.finish(mix) else {
+            return Err(USAGE);
+        };
         let control = self.controls.get_mut(&source).unwrap();
         target.reset(mix, control.position);
         control.targets.push(target);
@@ -224,6 +272,41 @@ impl MidiFaders {
             instrument + 1
         );
         self.show(mix);
+        Ok(())
+    }
+
+    fn assign_button(
+        &mut self,
+        layers: &mut [Spec],
+        mix: &mut Mix,
+        source: Source,
+        action: Action,
+    ) -> Result<(), &'static str> {
+        // Replacing linked faders keeps their input in use. A newly learned
+        // spare input must still follow the other rack inputs without gaps.
+        if !layers.is_empty() {
+            Spec::input_count(layers, mix.scene_sources().chain([source]))?;
+        }
+        // Publish before ending capture. While the button is held, further
+        // down messages still belong to the same physical press.
+        let port = self
+            .ports
+            .get_mut(&source.input)
+            .ok_or("Missing controller input.")?;
+        self.buttons.assign(source)?;
+        if let Some(control) = self.controls.remove(&source) {
+            for target in control.targets {
+                if let Some(layer) = layers.get_mut(target.instrument) {
+                    layer.main_fader = MainFader::Off;
+                }
+            }
+            if let Some(reader) = control.reader {
+                port.release(reader);
+            }
+        }
+        mix.assign_button(source, action);
+        self.finish(mix);
+        println!("MIDI Learn assigned · {source} → {action}");
         Ok(())
     }
 }

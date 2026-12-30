@@ -250,7 +250,7 @@ fn sine_learns_a_live_control_and_waits_for_a_level_inside_the_range() {
     let args = ["keys".into()];
     let mut options = options::Options::parse(&args).unwrap();
     let (mut input, reader) = midi::pipe();
-    options.midi_faders.connect(0, &mut input);
+    options.midi_controls.connect(0, &mut input, &options.mix);
     let mut player = Player::new(
         48000,
         vec![reader],

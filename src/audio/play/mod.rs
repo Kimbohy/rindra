@@ -87,7 +87,7 @@ impl Controls {
                         }
                     }
                     _ => eprintln!(
-                        "Use scenes, scene N, mix, learn N [FROM_DB TO_DB], send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
+                        "Use scenes, scene N, mix, learn N [FROM_DB TO_DB], learn scene next|previous|N, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
                     ),
                 },
             }
@@ -151,12 +151,9 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         }
     }
     let (mut inputs, readers) = Inputs::open_with(options.ids, |index, writer| {
-        options.midi_faders.connect(index, writer);
-        options
-            .buttons
-            .connect(index, writer, options.mix.scene_sources());
+        options.midi_controls.connect(index, writer, &options.mix);
     })?;
-    options.midi_faders.show(&options.mix);
+    options.midi_controls.show(&options.mix);
     let controls = Arc::new(Controls::default());
     let mut player = if layers.is_empty() {
         Player::new(rate, readers, controls.clone(), playback)?
@@ -200,7 +197,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         "VST3 instruments · save FILE.rindra · retry N"
     };
     println!(
-        "{label} · type scenes, scene N, mix, learn N [FROM_DB TO_DB], send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
+        "{label} · type scenes, scene N, mix, learn N [FROM_DB TO_DB], learn scene next|previous|N, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
     );
     stream::start(endpoint, player, |_| {
         if controls.failed.load(Ordering::Acquire) {

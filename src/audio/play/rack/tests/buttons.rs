@@ -80,3 +80,67 @@ fn reject_bad_button_sources_collisions_targets_and_schema_even_with_valid_check
     });
     assert_eq!(load(&path).unwrap().1, options.mix);
 }
+
+#[test]
+fn save_during_button_review_keeps_the_old_snapshot_then_reopens_on_the_dedicated_input() {
+    use crate::audio::play::{Player, mix::Controller};
+    use std::time::Instant;
+
+    let dir = tempfile::tempdir().unwrap();
+    let before = dir.path().join("before.rindra");
+    let after = dir.path().join("after.rindra");
+    let args: Vec<_> = "keys foot --controller 2 --vst3 piano --scene 1 --scene 1"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let mut options = Options::parse(&args).unwrap();
+    options.layers[0].plugin = fixture().plugin;
+    let (_keyboard, keys) = crate::midi::pipe();
+    let (mut foot, reader) = crate::midi::pipe();
+    options.midi_controls.connect(1, &mut foot, &options.mix);
+    let mut player = Player::new(
+        48000,
+        vec![keys, reader],
+        Arc::default(),
+        options.routing.bind(2).unwrap(),
+    )
+    .unwrap();
+    let mut mixer = Controller::attach(&mut player);
+    mixer.command(&mut options, "learn scene 2").unwrap();
+    foot.capture(Instant::now(), &[0xbf, 80, 127]);
+    mixer.poll(&mut options);
+    let mut writer = Writer::default();
+    writer.start(before.clone(), &options.layers, &options.mix);
+    mixer.command(&mut options, "learn confirm").unwrap();
+    // Accepting an older save must not overwrite the newer mapping.
+    options.mix.accept_saved_levels(writer.finish().unwrap());
+    save(&after, &options.layers, &options.mix).unwrap();
+    let mut open = vec!["keys".into(), "--rack".into(), before.display().to_string()];
+    let first = Options::parse(&open).unwrap();
+    assert_eq!(schema(&first.mix), WITH_SCENES);
+    assert_eq!(first.mix.scene_sources().count(), 0);
+    open[2] = after.display().to_string();
+    assert!(Options::parse(&open).is_err());
+    open.insert(1, "foot".into());
+    let mut reopened = Options::parse(&open).unwrap();
+    assert_eq!(schema(&reopened.mix), VERSION);
+    assert_eq!(reopened.mix, options.mix);
+
+    // Opening a rack forgets the old down state. The very first down works.
+    let (_keyboard, keys) = crate::midi::pipe();
+    let (mut foot, reader) = crate::midi::pipe();
+    reopened.midi_controls.connect(1, &mut foot, &reopened.mix);
+    let mut player = Player::new(
+        48000,
+        vec![keys, reader],
+        Arc::default(),
+        reopened.routing.bind(2).unwrap(),
+    )
+    .unwrap();
+    let mut mixer = Controller::attach(&mut player);
+    foot.capture(Instant::now(), &[0xbf, 80, 64]);
+    mixer.poll(&mut reopened);
+    player.block(Instant::now(), 8).unwrap();
+    mixer.poll(&mut reopened);
+    assert_eq!(player.engine.scene(), Some(1));
+}

@@ -1,5 +1,5 @@
-//! Absolute MIDI controls for direct instrument sends to Main. The control
-//! thread owns Pickup and the accepted mix. The renderer sees only gains.
+//! The control thread owns Main faders, scene buttons and their shared Learn
+//! session. The renderer sees only accepted gains and scene requests.
 mod learn;
 
 use super::{Change, Mix, Routing};
@@ -104,15 +104,16 @@ impl Control {
     }
 }
 
-pub(in crate::audio::play) struct MidiFaders {
+pub(in crate::audio::play) struct MidiControls {
     instruments: usize,
     controls: BTreeMap<Source, Control>,
     ports: BTreeMap<usize, midi::ControlPort>,
+    pub(super) buttons: midi::Buttons,
     learn: midi::Learn,
     draft: Option<learn::Draft>,
 }
 
-impl MidiFaders {
+impl MidiControls {
     pub fn prepare(layers: &[Spec], mix: &Mix, instruments: usize) -> Result<Self, String> {
         let mut controls = BTreeMap::<_, Control>::new();
         for (i, layer) in layers.iter().enumerate() {
@@ -145,12 +146,14 @@ impl MidiFaders {
             instruments,
             controls,
             ports: BTreeMap::new(),
+            buttons: Default::default(),
             learn: Default::default(),
             draft: None,
         })
     }
 
-    pub fn connect(&mut self, input: usize, writer: &mut midi::Writer) {
+    pub fn connect(&mut self, input: usize, writer: &mut midi::Writer, mix: &Mix) {
+        self.buttons.connect(input, writer, mix.scene_sources());
         let mut port = writer.control_port(input, &self.learn, self.instruments);
         for (source, control) in &mut self.controls {
             if source.input == input {

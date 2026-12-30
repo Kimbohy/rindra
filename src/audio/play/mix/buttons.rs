@@ -14,10 +14,44 @@ pub(in crate::audio::play) struct SceneButton {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
-enum Action {
+pub(super) enum Action {
     Next,
     Previous,
     Select(usize),
+}
+
+impl Action {
+    pub(super) fn parse(target: &str) -> Result<Self, &'static str> {
+        match target {
+            "next" => Ok(Self::Next),
+            "previous" => Ok(Self::Previous),
+            _ => target
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .map(Self::Select)
+                .ok_or("Choose next, previous or a scene number."),
+        }
+    }
+
+    pub(super) fn validate(self, mix: &Mix) -> Result<(), &'static str> {
+        if let Self::Select(index) = self
+            && index >= mix.scenes.len().max(1)
+        {
+            return Err("Scene button refers to an unknown scene.");
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Next => f.write_str("next"),
+            Self::Previous => f.write_str("previous"),
+            Self::Select(index) => write!(f, "scene {}", index + 1),
+        }
+    }
 }
 
 impl SceneButton {
@@ -33,17 +67,7 @@ impl SceneButton {
             channel: channel.parse().map_err(|_| usage)?,
             cc: cc.parse().map_err(|_| usage)?,
         };
-        let action = match target {
-            "next" => Action::Next,
-            "previous" => Action::Previous,
-            _ => Action::Select(
-                target
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|n| n.checked_sub(1))
-                    .ok_or(usage)?,
-            ),
-        };
+        let action = Action::parse(target)?;
         Ok(Self { source, action })
     }
 }
@@ -64,29 +88,34 @@ impl Mix {
             if !used.insert(button.source) {
                 return Err("Choose one scene action per input, channel and CC.");
             }
-            if let Action::Select(index) = button.action
-                && index >= self.scenes.len().max(1)
-            {
-                return Err("Scene button refers to an unknown scene.");
-            }
+            button.action.validate(self)?;
         }
         Ok(())
     }
 
     pub(super) fn show_buttons(&self) {
         for button in &self.scene_buttons {
-            let action = match button.action {
-                Action::Next => "next".into(),
-                Action::Previous => "previous".into(),
-                Action::Select(index) => format!("scene {}", index + 1),
-            };
-            println!("Scene button · {} → {action}", button.source);
+            println!("Scene button · {} → {}", button.source, button.action);
         }
     }
 
-    pub(super) fn button_destination(&self, assignment: usize) -> Option<(usize, usize)> {
-        let button = self.scene_buttons[assignment];
-        let index = match button.action {
+    pub(super) fn button_action(&self, source: Source) -> Option<Action> {
+        self.scene_buttons
+            .iter()
+            .find(|b| b.source == source)
+            .map(|b| b.action)
+    }
+
+    pub(super) fn assign_button(&mut self, source: Source, action: Action) {
+        if let Some(button) = self.scene_buttons.iter_mut().find(|b| b.source == source) {
+            button.action = action;
+        } else {
+            self.scene_buttons.push(SceneButton { source, action });
+        }
+    }
+
+    pub(super) fn button_destination(&self, source: Source) -> Option<usize> {
+        let index = match self.button_action(source)? {
             Action::Next if self.current + 1 < self.scenes.len() => self.current + 1,
             Action::Previous if self.current > 0 => self.current - 1,
             Action::Select(index) => index,
@@ -98,6 +127,6 @@ impl Mix {
                 return None;
             }
         };
-        Some((index, button.source.input))
+        Some(index)
     }
 }
