@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 
 pub const VERSION: u8 = 1;
+/// Maximum size of a single JSON reply over the local inspection socket.
+pub const MAX_REPLY_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

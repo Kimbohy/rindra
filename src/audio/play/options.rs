@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 pub(super) struct Options<'a> {
     pub ids: &'a [String],
+    #[cfg(target_os = "linux")]
+    pub inspect: bool,
     pub frames: Option<u32>,
     pub capture: Option<Request>,
     pub layers: Vec<Spec>,
@@ -142,6 +144,8 @@ impl<'a> Options<'a> {
                 .ok_or("Choose a listed MIDI input position starting at 1.")
         };
         let mut controller = None;
+        #[cfg(target_os = "linux")]
+        let mut inspect = false;
         let mut rack = None;
         let mut roots = vec![];
         let mut frames = None;
@@ -158,6 +162,15 @@ impl<'a> Options<'a> {
         let mut buttons: Option<Vec<SceneButton>> = None;
         let mut panic_buttons: Option<Vec<crate::midi::Source>> = None;
         while let Some((flag, tail)) = rest.split_first() {
+            #[cfg(target_os = "linux")]
+            if flag == "--inspect" {
+                if inspect {
+                    return Err("Use --inspect only once.".into());
+                }
+                inspect = true;
+                rest = tail;
+                continue;
+            }
             let Some((value, tail)) = tail.split_first() else {
                 return Err(format!("Missing value for {flag}"));
             };
@@ -442,6 +455,8 @@ impl<'a> Options<'a> {
         });
         Ok(Self {
             ids,
+            #[cfg(target_os = "linux")]
+            inspect,
             frames,
             capture,
             layers,

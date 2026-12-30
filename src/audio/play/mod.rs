@@ -1,5 +1,7 @@
 //! Route each input to one or more independent instruments.
 mod capture;
+#[cfg(target_os = "linux")]
+mod inspect;
 mod meters;
 mod mix;
 mod options;
@@ -31,6 +33,8 @@ const OUTPUT_LIMIT: f32 = 0.25;
 struct Controls {
     panic: midi::Panic,
     quit: AtomicBool,
+    #[cfg(target_os = "linux")]
+    stop_inspection: AtomicBool,
     transpose: AtomicI8,
     failed: AtomicBool,
 }
@@ -59,6 +63,8 @@ impl Controls {
             match line.trim() {
                 "quit" | "q" => break,
                 "panic" | "p" => self.panic.trigger(),
+                #[cfg(target_os = "linux")]
+                "inspect off" => self.stop_inspection.store(true, Ordering::Release),
                 cmd @ ("meters" | "status") => {
                     let action = if cmd == "meters" {
                         Action::Meters
@@ -210,6 +216,8 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
     let mut recovery = recovery::Recovery::attach(&mut player);
     let mut faders = mix::Controller::attach(&mut player);
     let mut meters = meters::Meters::attach(&mut player);
+    #[cfg(target_os = "linux")]
+    let mut inspection = inspect::Inspection::start(options.inspect);
     let (actions, commands) = mpsc::sync_channel(8);
     let mut writer = rack::Writer::default();
     let console = controls.clone();
@@ -241,6 +249,11 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         }
         recovery.poll(&mut options, &mut processes);
         let quit = controls.quit.load(Ordering::Acquire);
+        #[cfg(target_os = "linux")]
+        if controls.stop_inspection.swap(false, Ordering::AcqRel) {
+            inspection = None;
+            println!("Inspection off");
+        }
         while !faders.switching()
             && let Ok(action) = commands.try_recv()
         {
@@ -272,6 +285,14 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                 }
                 Action::Save(path) => writer.start(path, &options.layers, &options.mix),
             }
+        }
+        #[cfg(target_os = "linux")]
+        if !quit
+            && !faders.switching()
+            && let Some(server) = &mut inspection
+        {
+            let now = Instant::now();
+            server.poll(now, || meters.status(&options, now));
         }
         Ok(quit && !faders.switching())
     })
