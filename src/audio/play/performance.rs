@@ -133,20 +133,24 @@ fn private_vst3_performance() {
     // Learn the spare controller from scratch. Remap the last button while
     // playing scene 1. Neither its old nor its new action may fire on review.
     for (cc, target, action) in [
-        (80, "next", "next"),
-        (81, "previous", "previous"),
-        (82, "2", "scene 2"),
-        (82, "3", "scene 3"),
+        (80, "scene next", "next"),
+        (81, "scene previous", "previous"),
+        (82, "scene 2", "scene 2"),
+        (82, "scene 3", "scene 3"),
+        (83, "panic", "Panic"),
     ] {
-        writeln!(console, "learn scene {target}").unwrap();
+        writeln!(console, "learn {target}").unwrap();
         wait_for(&mut output, &format!("MIDI Learn armed · {action}"));
         buttons.send(&[0xbf, cc, 64]).unwrap();
         let proposed = format!("input 3 · Ch 16 · CC {cc} → {action}");
-        if target == "3" {
+        let command = if target == "scene 3" {
             wait_for(&mut output, "Existing scene button · scene 2");
-        }
-        wait_for(&mut output, &format!("Proposed scene button · {proposed}"));
-        let command = if target == "3" { "replace" } else { "confirm" };
+            "replace"
+        } else {
+            "confirm"
+        };
+        let kind = if target == "panic" { "Panic" } else { "scene" };
+        wait_for(&mut output, &format!("Proposed {kind} button · {proposed}"));
         writeln!(console, "learn {command}").unwrap();
         wait_for(&mut output, &format!("MIDI Learn assigned · {proposed}"));
         buttons.send(&[0xbf, cc, 127]).unwrap(); // held across confirmation
@@ -243,6 +247,7 @@ fn private_vst3_performance() {
         SceneButton::parse(2, "16", "81", "previous").unwrap(),
         SceneButton::parse(2, "16", "82", "3").unwrap(),
     ]);
+    expected.set_panic_buttons(vec![crate::midi::Source::parse(2, "16", "83").unwrap()]);
     assert_eq!(mix, expected);
 
     let mut child = Command::new(binary)
@@ -338,10 +343,15 @@ fn private_vst3_performance() {
     let attack = start.elapsed().as_millis();
     second.send(&[0x90, 72, 1]).unwrap(); // Fixed still sends 110 after retry
     pause(350);
-    writeln!(console, "panic").unwrap();
+    // The saved Panic button must silence both the surviving and retried
+    // worker while the third is offline. Hold it through the next attack.
+    buttons.send(&[0xbf, 83, 127]).unwrap();
     pause(300);
     first.send(&[0x90, 64, 90]).unwrap(); // global +5 plays A4 at velocity 37
-    pause(350);
+    pause(50);
+    buttons.send(&[0xbf, 83, 64]).unwrap(); // repeated down must leave A4 sounding
+    pause(300);
+    buttons.send(&[0xbf, 83, 0]).unwrap();
     first.send(&[0x80, 64, 0]).unwrap();
     pause(350);
     // The recovered layer should ignore its own keyboard's pedal.
