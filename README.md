@@ -1,8 +1,8 @@
 # rindra
 
-A free, open-source instrument rack for MIDI keyboard players. The plan is to play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
+A free, open-source instrument rack for MIDI keyboard players. Play one sound or layer several, change scenes without losing sustained notes and control independent stage mixes. Debian is the reference system. Windows 11 x64 is the second development target.
 
-**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards. Send [independent mixes](#assign-stereo-output-pairs) to separate stereo pairs on one device and add a [private console return](#monitor-the-console-return). Each plugin instance runs in its own worker. [Save and reopen racks](#save-and-reopen-a-rack) and retry individual failed instruments. Debian uses ALSA and PipeWire. The Rust code passed a Windows x64 target check on Linux with native SQLite compilation bypassed. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
+**Status · Playable command-line preview.** Play native VST3 instruments or a built-in sine sound from MIDI keyboards. [Switch scenes](#switch-scenes) while holding notes. Send [independent mixes](#assign-stereo-output-pairs) to separate stereo pairs on one device and add a [private console return](#monitor-the-console-return). Each plugin instance runs in its own worker. [Save and reopen racks](#save-and-reopen-a-rack) and retry individual failed instruments. Debian uses ALSA and PipeWire. The Rust code passed a Windows x64 target check on Linux with native SQLite compilation bypassed. Physical keyboard tests, Windows execution, plugin editors and the graphical interface are still ahead.
 
 ## Find native VST3 plugins
 
@@ -61,7 +61,7 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 |---|---|---|
 | `--input N` | Select a note input by position in the command, starting at 1. Inputs can also supply sustain or a fader. You can reserve the last input for [MIDI Learn](#learn-a-main-fader). | 1 |
 | `--pedal SOURCE` | Follow the layer's `own` input, select input N or choose `off` to ignore sustain | `own` |
-| `--pedal-entry MODE` | On retry, follow a held pedal (`immediate`) or wait for a new press (`next`) | `immediate` |
+| `--pedal-entry MODE` | On scene entry or retry, follow a held pedal (`immediate`) or wait for a new press (`next`) | `immediate` |
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
 | `--preset FILE.vstpreset` | Import a matching VST3 preset before playback. | Plugin default |
 | `--gain DB` | Initial Main and Monitor sends, from −60 to 0 dB | −18 dB |
@@ -75,6 +75,25 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 VST3 mode requests 128 frames by default. Each instrument receives all channels of its assigned input, using the plugin's MIDI controller mappings for sustain. The mixer uses the first pair of the plugin's first active output bus or duplicates a mono output. Unavailable layers stay silent and keep their instrument numbers. A new rack needs at least one working instrument to start. An existing rack can open with every instrument offline. The player stays available for retries if the last running worker fails.
 
 See the [three-instrument test](design/live-vst3.md) for a reproducible Linux setup using virtual MIDI and audio, including simulated worker failures.
+
+### Switch scenes
+
+Repeat `--scene` once per scene. List the instruments by their order on the command line, starting at 1. This example starts with piano and bass. The second scene replaces the piano with an organ and keeps the same bass.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' \
+  --vst3 '/path/to/Piano.vst3' --keys 60 127 \
+  --vst3 '/path/to/Organ.vst3' --keys 60 127 \
+  --vst3 '/path/to/Bass.vst3' --keys 0 59 \
+  --scene 1,3 --scene 2,3
+```
+
+Hold a chord and a bass note, then type **`scene 2`**. The piano chord continues until you release the keys and pedal. New upper notes play the organ. The bass keeps playing without another attack. Type `scenes` to see the selected scene and `scene 1` to go back.
+
+- All working instruments keep running so that release tails can finish. A switch takes effect at an audio block boundary. If some instruments are offline, Rindra lists the skipped numbers. If none in the destination are ready, it keeps the previous scene. Use `retry N` for an offline instrument and play fresh notes.
+- Each scene remembers the direct Main levels and mutes of its members. For example, set `send 3 main -24` in scene 2 and switch back to hear scene 1's bass level. A shared instrument's new level also affects any notes still sounding on it. Masters, groups, Monitor sends and the console return are shared.
+- Switching resets temporary transpose to zero, cancels pending Learn and rearms Pickup. MIDI faders affect only the selected instruments. Selecting the current scene again leaves the performance alone.
+- A [saved rack](#save-and-reopen-a-rack) opens on scene 1. Omit `--scene` to use the saved list, or all instruments if the rack has no scenes. Giving new `--scene` options replaces the list for this launch. A startup `--send N main DB` edit applies to every scene containing instrument N.
 
 ### Split a keyboard
 
@@ -112,7 +131,7 @@ To change the piano’s key during a song while keeping the organ at concert pit
 
 Type `transpose 2` while playing. The next middle C (60) sends D4 (62) to piano, C4 (60) to organ and C3 (48) to bass. The numeric setting replaces the global shift. Type `transpose 0` to reset the piano.
 
-Rindra checks physical keys and velocity before applying each shift. A pitch outside MIDI 0–127 skips only that layer. Held notes release at their original pitches. Saved modes survive reopening and worker retry. The live global shift resets on reopen.
+Rindra checks physical keys and velocity before applying each shift. A pitch outside MIDI 0–127 skips only that layer. Held notes release at their original pitches. Saved modes survive reopening and worker retry. The live global shift resets on a scene change or reopen.
 
 Check the instrument’s tuning before performing. Rindra now handles a [sample rate issue in Nekobi 1.1.0 on Linux](design/live-vst3.md#nekobi-sample-rate-setup). It played in tune at 44.1 and 48 kHz in our tests. No transpose adjustment is needed.
 
@@ -129,7 +148,7 @@ To play piano on one keyboard and organ on another with a single sustain pedal, 
 
 The organ gets notes from Upper and sustain (CC64) from Stage on the matching MIDI channel. A pedal on Stage channel 1 affects Upper channel 1 only. A separate MIDI pedal controller can occupy an input position of its own. Check the plugin's sustain mapping and test the sound before a performance.
 
-If a worker rejoins while its pedal is down, `immediate` sends the held state before the first new note. With `next`, lift the pedal and press it again. Neither mode replays old notes. Losing the pedal input releases its sustain on the other keyboard and leaves physically held keys there playing. See the [recovery checks](design/live-vst3.md#shared-sustain-after-retry).
+If a layer enters a scene or a worker rejoins while its pedal is down, `immediate` sends the held state before the first new note. With `next`, lift the pedal and press it again. Neither mode replays old notes. Losing the pedal input releases its sustain on the other keyboard and leaves physically held keys there playing. See the [recovery checks](design/live-vst3.md#shared-sustain-after-retry).
 
 ### Mix instruments and monitors
 
@@ -188,7 +207,7 @@ While playing, type **`learn 1`** and press Enter. Move an absolute MIDI knob or
 
 Learn requires a direct send to Main. Each instrument can have one assignment, so either confirmation command replaces its previous control. To link a second instrument in reverse, type `learn 2 0 -24`, move the same fader and type `learn confirm`. The two numbers set dB at positions 0 and 127. Omitting them keeps that instrument's range or starts a new assignment at −24 to 0 dB.
 
-During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64). Set the hardware to absolute mode first.
+During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Changing scenes or losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64). Set the hardware to absolute mode first.
 
 Every open input can supply a fader. For a separate controller with no assignments yet, list it last and give its position with `--controller N` when creating or reopening a VST3 rack.
 
@@ -244,7 +263,7 @@ To reopen it, provide the local output and all inputs used by the saved notes, p
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses, sends, levels and mutes accepted before the save command. Saving writes a new schema 7 file and leaves the original intact.
+The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses, sends, levels and mutes accepted before the save command. Saving creates a new file and leaves the original intact. Racks with an explicit scene list use schema 8, which stores membership and direct Main settings for every scene. Other racks still use schema 7.
 
 Racks from schemas 1–6 open with no MIDI fader assignments. Schemas 1–5 follow each layer's own pedal immediately. Schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
 
@@ -258,6 +277,8 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 
 | Command | Result |
 |---|---|
+| `scenes` | List scenes by number, their instruments and the current selection. |
+| `scene 2` | [Switch to scene 2](#switch-scenes) for new notes. Held keys and sustain keep their original releases. |
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
 | `learn N [FROM_DB TO_DB]` | [Learn a MIDI fader](#learn-a-main-fader) for instrument N on Main. Review the result, then use `learn confirm`, `learn replace` or `learn cancel`. |
 | `retry return` | Reopen the console input chosen at launch after an input failure. |

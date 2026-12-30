@@ -30,7 +30,7 @@ The simulated external knob sends CC 21. From minimum to maximum it moves Concer
 
 The [player](../README.md#share-a-sustain-pedal) routes notes and sustain separately. Each layer follows its own input by default. Select another input with `--pedal N` or disable sustain with `--pedal off`. Input positions start at 1. A dedicated pedal controller can take one position. The pedal always acts on the same channel number as the notes.
 
-When a worker rejoins, `--pedal-entry immediate` applies an already held pedal before the first fresh attack. With `--pedal-entry next`, repeated down values leave the new worker pedal-up until the player lifts the pedal and presses it again. The [single-scene player](../src/audio/play/sustain.rs) uses the [core's existing pedal rules](midi-engine.md#pedal-ownership). A [rack snapshot](project-storage.md#implemented-rack-snapshots) keeps the assignment and entry mode. Held keys and pedal state stay local to the performance.
+When a worker rejoins or a layer enters a scene, `--pedal-entry immediate` applies an already held pedal before the first fresh attack. With `--pedal-entry next`, repeated down values leave the new worker pedal-up until the player lifts the pedal and presses it again. The [player](../src/audio/play/sustain.rs) uses the [core's existing pedal rules](midi-engine.md#pedal-ownership). A [rack snapshot](project-storage.md#implemented-rack-snapshots) keeps the assignment and entry mode. Held keys and pedal state stay local to the performance.
 
 [Worker tests](../src/audio/play/tests.rs) exercise channel separation, held keys and input loss. The [recorded test](live-vst3.md#shared-sustain-after-retry) compares the two keyboards’ pedals after worker replacement. Verify CC64 support in each actual plugin and patch.
 
@@ -38,7 +38,13 @@ When a worker rejoins, `--pedal-entry immediate` applies an already held pedal b
 
 The [player](../README.md#transpose-individual-layers) follows the table above. A fixed shift replaces the global value. Physical splits stay in place. Only new notes follow a changed global value. Releases still address the notes originally sent. Both the global command and fixed layer settings accept whole semitones from −48 through 48. The ranges in the interactive study are illustrative.
 
-The [saved rack](project-storage.md#implemented-rack-snapshots) keeps each layer’s choice. Opening starts global transpose at zero. The live CLI has a single scene. The [worker tests](../src/audio/play/tests.rs) check the MIDI pitches and the [recording](live-vst3.md#per-layer-transpose-and-tuning) checks the resulting intervals through recovery.
+The [saved rack](project-storage.md#implemented-rack-snapshots) keeps each layer’s choice. Opening and successful scene changes start global transpose at zero. The [worker tests](../src/audio/play/tests.rs) check the MIDI pitches and the [recording](live-vst3.md#per-layer-transpose-and-tuning) checks the resulting intervals through recovery.
+
+### Switching prepared scenes in the player
+
+Each [`--scene`](../README.md#switch-scenes) selects a subset of the rack. The [player](../src/audio/play/mod.rs) prepares all channel routes before opening the stream and sends the [core](../crates/rindra-core/src/engine.rs) a scene command at a block boundary. The new selection governs even an attack at offset zero. All healthy workers continue to render, including release tails from layers outside the selection.
+
+The player checks keyboard and worker availability at the boundary. If at least one selected instrument is ready, the player reports any skipped instruments. If none are ready, the previous scene, transpose and pending Learn stay in place. An entirely offline opening scene can start after a successful retry. The [simulated workers](../src/audio/play/tests/scenes.rs) check repeated keys, held sustain, shared layers and failures between the command and the next block. The [recording](live-vst3.md#switching-prepared-scenes) checks the resulting sound.
 
 ## Playing and editing
 

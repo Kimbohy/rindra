@@ -6,11 +6,13 @@
 
 ## Implemented in the player
 
-The [single-scene CLI](../README.md#control-main-with-a-midi-fader) supports both [MIDI Learn](../README.md#learn-a-main-fader) and explicit assignments for direct instrument sends to Main. Type `mix` to see the source, last physical position, endpoints and status for each target. The [rack](project-storage.md#implemented-rack-snapshots) saves the assignment and accepted send level.
+The [CLI](../README.md#control-main-with-a-midi-fader) supports both [MIDI Learn](../README.md#learn-a-main-fader) and explicit assignments for direct instrument sends to Main. Type `mix` to see the source, last physical position, endpoints and status for each target. The [rack](project-storage.md#implemented-rack-snapshots) saves the assignment and accepted send level.
 
 The [MIDI input](../src/midi/controls.rs) prepares one reusable queue of 256 positions per potential target on each input. Each assigned input, channel and CC combination gets one queue, shared by its linked targets. Outside Learn, unassigned controls are ignored. Notes and sustain keep a separate queue. The [control thread](../src/audio/play/mix/faders.rs) checks the controls before console commands on each poll, normally about every 5 ms. Every position reaches each target’s [Pickup](../crates/rindra-core/src/controls.rs) in order, including intermediate endpoint visits and skipped markers. Only the final changed gains for a linked control go to the mixer, together at a block boundary. The mixer ramps across one audio block.
 
 If the mixer queue is busy, the control thread leaves the sweep queued until all linked edits fit. An overflow discards the incomplete sweep, holds the accepted levels and rearms Pickup for that control. Losing the input clears its physical position. An accepted numeric send edit recalculates only that target’s marker. A mute leaves Pickup active. Levels outside the assigned range stay unchanged and show a warning until a manual edit brings them back into range.
+
+A [scene change](../README.md#switch-scenes) restores the incoming instruments' direct Main levels and mutes. On confirmation from the audio thread the player cancels pending Learn and rearms every target at the latest known position. Queued movement from the previous scene updates positions without changing the recalled levels. A linked control moves only active targets, leaving tails of departing instruments alone. Selecting the same scene or an unavailable scene leaves Learn and Pickup unchanged. [Simulated scene changes](../src/audio/play/tests/scenes.rs) cover these cases.
 
 The [simulated tests](../src/audio/play/tests/faders.rs) cover separate Main and Monitor pairs, linked targets, muted edits, controller loss and releases during overload. [Private PipeWire recordings](live-vst3.md#main-fader-pickup) measure Pickup and manual edits with a real VST3 instrument and virtual controllers.
 
