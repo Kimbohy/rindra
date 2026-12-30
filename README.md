@@ -97,7 +97,7 @@ Hold a chord and a bass note, then type **`scene 2`**. The piano chord continues
 
 ### Switch scenes with MIDI buttons
 
-Set the pedal or button to send a **momentary CC**. Use `--scene-cc INPUT CHANNEL CC next|previous|N` once per button. Here the keyboard is input 1. A foot controller on input 2 sends CCs 80, 81 and 82 on channel 16 for Next, Previous and a jump to scene 1.
+Set the pedal or button to send a **momentary CC**. You can [learn the button while playing](#learn-a-scene-button) or specify its CC at launch. Use `--scene-cc INPUT CHANNEL CC next|previous|N` once per button. Here the keyboard is input 1. A foot controller on input 2 sends CCs 80, 81 and 82 on channel 16 for Next, Previous and a jump to scene 1.
 
 ```sh
 ./target/release/rindra play 'OUTPUT_ID' 'KEYBOARD_ID' 'FOOT_ID' \
@@ -111,6 +111,23 @@ Set the pedal or button to send a **momentary CC**. Use `--scene-cc INPUT CHANNE
 - For a button on the keyboard, use input 1 and omit the extra ID. Choose channel 1–16 and CC 0–119 except sustain (64). Each input, channel and CC combination can have one scene action. It cannot also control a Main fader.
 - Type `scenes` to review the assignments. [Saving](#save-and-reopen-a-rack) keeps them. Reopen with the same inputs in order, including a dedicated foot controller. Omit `--controller` for an assigned input.
 - On reopen, omit `--scene-cc` to keep the saved buttons, supply the complete replacement list or use `--scene-cc off` to clear them. Omit unused trailing input IDs. The assigned input positions must stay consecutive. If you replace the scene list, check that every direct button still points to the intended scene number.
+
+### Learn a scene button
+
+Open a rack with scenes. For a button on an existing keyboard, start playing as usual. For an extra foot controller with no assignments yet, list it last and give its input position with `--controller N`.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'KEYBOARD_ID' 'FOOT_ID' \
+  --controller 2 --vst3 '/path/to/Piano.vst3' --vst3 '/path/to/Organ.vst3' \
+  --scene 1 --scene 1,2 --scene 2
+```
+
+1. Type **`learn scene next`** to advance or `learn scene previous` to go back. To jump directly to scene 3, type `learn scene 3`.
+2. Press the button once. If it's already down, release it first. Check the input, channel, CC, existing assignments and proposed action. Type `mix` to repeat the preview.
+3. Type **`learn confirm`** for a free button. If the control is already assigned, **`learn replace`** removes its previous scene action or **all Main fader links on that control**. Use `learn cancel` to leave assignments unchanged.
+4. Release the button if still down, then press it again to switch. Type `scenes` to check the assignments. [Save the rack](#save-and-reopen-a-rack) and reopen with both IDs in order, omitting `--controller 2`.
+
+The captured press never switches scenes. Keep playing notes and sustain during review. Fader levels stay put. Other mapped buttons remain live, and a successful scene change or loss of the selected controller cancels Learn. Saving during review keeps the previous assignments.
 
 ### Configure scene recall
 
@@ -249,9 +266,9 @@ While playing, type **`learn 1`** and press Enter. Move an absolute MIDI knob or
 | `learn replace` | Assign it to this instrument and **unlink** every other instrument from this control. |
 | `learn cancel` | Leave all assignments in place. Use this if you moved the wrong control. |
 
-Learn requires a direct send to Main. Each instrument can have one assignment, so either confirmation command replaces its previous control. To link a second instrument in reverse, type `learn 2 0 -24`, move the same fader and type `learn confirm`. The two numbers set dB at positions 0 and 127. Omitting them keeps that instrument's range or starts a new assignment at −24 to 0 dB.
+Learning a fader requires a direct send to Main. Each instrument can have one assignment, so either confirmation command replaces its previous control. To link a second instrument in reverse, type `learn 2 0 -24`, move the same fader and type `learn confirm`. The two numbers set dB at positions 0 and 127. Omitting them keeps that instrument's range or starts a new assignment at −24 to 0 dB.
 
-During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Changing scenes or losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64) and [assigned scene buttons](#switch-scenes-with-midi-buttons). Scene buttons stay active during Learn. Set the fader to absolute mode first.
+During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Changing scenes or losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64) and [assigned scene buttons](#switch-scenes-with-midi-buttons). Scene buttons stay active during fader Learn. Set the fader to absolute mode first.
 
 Every open input can supply a fader. For a separate controller with no assignments yet, list it last and give its position with `--controller N` when creating or reopening a VST3 rack.
 
@@ -325,6 +342,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 | `scene 2` | [Switch to scene 2](#switch-scenes) for new notes. Held keys and sustain keep their original releases. |
 | `scene 2 remember-main off` | [Edit scene settings](#configure-scene-recall) without switching. This example restores saved Main levels on return. |
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
+| `learn scene next` | [Learn a momentary scene button](#learn-a-scene-button). Use `previous` or a scene number for other actions. |
 | `learn N [FROM_DB TO_DB]` | [Learn a MIDI fader](#learn-a-main-fader) for instrument N on Main. Review the result, then use `learn confirm`, `learn replace` or `learn cancel`. |
 | `retry return` | Reopen the console input chosen at launch after an input failure. |
 | `send 2 monitor -24` | Set instrument 2's Monitor send to −24 dB. A group name can replace the instrument number. |
