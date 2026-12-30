@@ -57,7 +57,11 @@ Use the same routing engine on both platforms. Only device access and clock conv
 
 Check ports off the audio and UI threads. A lack of incoming notes alone cannot establish disconnection. On confirmed loss, release that input's keys and the pedals it owns, including any shared pedal on another keyboard. Keep unrelated keys held. Preserve the named assignment and confirm a replacement if identity is ambiguous. A port number alone is insufficient. Reconnection starts with fresh events.
 
-**Panic** clears all current and retiring destinations, pending attacks, sustain state and buffered audio from previous generations. Silence the mixer paths immediately and reset workers through a path independent of the normal event queue. Keep an unresponsive worker muted. Retain scenes, transpose and output assignments. Offer a physical Panic binding through MIDI Learn.
+**Panic** clears all current and retiring destinations, pending attacks, sustain state and buffered audio from previous generations. Silence the mixer paths immediately and reset workers through a path independent of the normal event queue. Keep an unresponsive worker muted. Retain scenes, transpose and output assignments. The CLI supports [learning a physical Panic button](midi-learn.md#learning-a-panic-button).
+
+The [MIDI callback](../src/midi/buttons.rs) and console increment the same atomic counter. The [player](../src/audio/play/mod.rs) reads it once per audio block after taking any scene request. Several presses before that check need only one reset. A reset clears the sine voices, invalidates worker tickets and discards notes and pedal events through the block boundary. The private console return continues. A full event queue or an outstanding scene reply cannot delay the signal.
+
+Scene presses and console scene commands carry the counter value observed at submission. Panic invalidates older queued presses. A switch already submitted to the audio thread gets a cancellation reply if it predates the reset. Its starting pitch and Main levels never apply. A scene already playing stays selected. Fresh requests can switch normally. [Player tests](../src/audio/play/tests/buttons/panic.rs) cover both queues, an offline worker, a held chord, retiring voices and separate stereo pairs.
 
 ## Rehearsal checks
 

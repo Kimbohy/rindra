@@ -264,3 +264,18 @@ The first player saved all three confirmed assignments while a separate Main fad
 | 48,000 | 256 | 0.2512 | 1.0000 | 0 / 0 |
 
 All four recordings passed with Nekobi 1.1.0 and private PipeWire output on Debian. The longest near-silent stretch during the initial hold was two frames. The player reported zero output xruns. Physical pedals remain untested.
+
+## MIDI Panic button
+
+On 30 December 2026 the [live test](../src/audio/play/performance.rs) at `3ee4855` learned [Panic](../README.md#assign-a-panic-button) on the third virtual MIDI input, channel 16, CC 83 alongside the three scene buttons. It confirmed while held, released and saved a [schema 11 rack](project-storage.md#implemented-rack-snapshots). A new player reopened it using the three MIDI IDs with no assignment options.
+
+With one surviving worker, one replacement and one offline instrument, the test sent 127 on CC 83 while notes and sustain were down. The [recording check](../scripts/check-live.py) required exact silence in the 160 ms window starting 70 ms after the scheduled press. The test played E4 300 ms after the press and sent 64 on the same button 50 ms into the new note. The live transpose of +5 still applied and A4 continued through that repeated down message.
+
+| Rate (Hz) | Frames | A4 after Panic (Hz) | Longest quiet stretch in initial hold (frames) | Late callbacks on survivor / replacement |
+|---:|---:|---:|---:|---:|
+| 44,100 | 128 | 440 | 0 | 0 / 0 |
+| 44,100 | 256 | 440 | 0 | 0 / 0 |
+| 48,000 | 128 | 440 | 3 | 1 / 1 |
+| 48,000 | 256 | 440 | 1 | 0 / 0 |
+
+All four private PipeWire recordings passed with Nekobi 1.1.0 on Debian. The player reported zero output xruns. The measurement windows are relative to recorded notes and test markers. Physical button latency remains unmeasured.

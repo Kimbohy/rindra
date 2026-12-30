@@ -59,7 +59,7 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 
 | Layer option | Meaning | Default |
 |---|---|---|
-| `--input N` | Select a note input by position in the command, starting at 1. Inputs can also supply sustain, faders or [scene buttons](#switch-scenes-with-midi-buttons). You can reserve the last input for [MIDI Learn](#learn-a-main-fader). | 1 |
+| `--input N` | Select a note input by position in the command, starting at 1. Inputs can also supply sustain, faders, [scene buttons](#switch-scenes-with-midi-buttons) or [Panic](#assign-a-panic-button). You can reserve the last input for [MIDI Learn](#learn-a-main-fader). | 1 |
 | `--pedal SOURCE` | Follow the layer's `own` input, select input N or choose `off` to ignore sustain | `own` |
 | `--pedal-entry MODE` | On scene entry or retry, follow a held pedal (`immediate`) or wait for a new press (`next`) | `immediate` |
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
@@ -108,9 +108,9 @@ Set the pedal or button to send a **momentary CC**. You can [learn the button wh
 
 - A value of 64–127 triggers one press. Send 0–63 to release before pressing again. Repeated down messages have no effect. Next stops at the last scene and Previous stops at the first.
 - Each press uses the same rules as `scene N`. Two quick presses run in order. If a destination has no ready instruments, the current scene stays selected and the next press of that button tries again.
-- For a button on the keyboard, use input 1 and omit the extra ID. Choose channel 1–16 and CC 0–119 except sustain (64). Each input, channel and CC combination can have one scene action. It cannot also control a Main fader.
+- For a button on the keyboard, use input 1 and omit the extra ID. Choose channel 1–16 and CC 0–119 except sustain (64). Each input, channel and CC combination can have one scene action. It cannot also trigger Panic or control a Main fader.
 - Type `scenes` to review the assignments. [Saving](#save-and-reopen-a-rack) keeps them. Reopen with the same inputs in order, including a dedicated foot controller. Omit `--controller` for an assigned input.
-- On reopen, omit `--scene-cc` to keep the saved buttons, supply the complete replacement list or use `--scene-cc off` to clear them. Omit unused trailing input IDs. The assigned input positions must stay consecutive. If you replace the scene list, check that every direct button still points to the intended scene number.
+- On reopen, omit `--scene-cc` to keep the saved scene buttons, supply the complete replacement list or use `--scene-cc off` to clear them. Omit unused trailing input IDs. The assigned input positions must stay consecutive. If you replace the scene list, check that every direct button still points to the intended scene number.
 
 ### Learn a scene button
 
@@ -128,6 +128,24 @@ Open a rack with scenes. For a button on an existing keyboard, start playing as 
 4. Release the button if still down, then press it again to switch. Type `scenes` to check the assignments. [Save the rack](#save-and-reopen-a-rack) and reopen with both IDs in order, omitting `--controller 2`.
 
 The captured press never switches scenes. Keep playing notes and sustain during review. Fader levels stay put. Other mapped buttons remain live, and a successful scene change or loss of the selected controller cancels Learn. Saving during review keeps the previous assignments.
+
+### Assign a Panic button
+
+**Panic silences the instruments on the next audio block.** It clears held and sustained notes, including sounds left over from earlier scenes. It also drops pending attacks and cancels earlier scene changes still waiting to play. The selected scene, live transpose, mix and output pairs stay in place. The private console return stays audible. You can always type `panic` or `p`.
+
+1. Set a button or footswitch to send a momentary CC. Use channel 1–16 and CC 0–119 except 64, which is reserved for sustain. For a new controller, use [the same startup steps as scene Learn](#learn-a-scene-button). Panic works without a scene list.
+2. Type **`learn panic`**, then press the button. Check the input, channel and CC. Use **`learn confirm`** for an unused control. To remove a previous scene action or all Main fader links on that control, use `learn replace`. Use `learn cancel` to keep them.
+3. Release the button, play a chord and press it again. A value of 64–127 fires once. A new note can sound while the button is held. Send 0–63 to rearm it.
+4. Type `scenes` to check the assignments. [Save the rack](#save-and-reopen-a-rack) to keep them. Assigned Panic buttons work throughout Learn, including while you review another control. Learn cannot take them over.
+
+If you know the CC, you can assign it at launch. This example uses input 2, channel 16 and CC 83.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'KEYBOARD_ID' 'FOOT_ID' \
+  --vst3 '/path/to/Piano.vst3' --panic-cc 2 16 83
+```
+
+Omit `--panic-cc` to keep saved Panic buttons. Repeat it for the complete replacement list or use `--panic-cc off` to clear just the Panic buttons. Omit unused trailing input IDs. To repurpose a Panic button with Learn, clear it at launch first.
 
 ### Configure scene recall
 
@@ -268,7 +286,7 @@ While playing, type **`learn 1`** and press Enter. Move an absolute MIDI knob or
 
 Learning a fader requires a direct send to Main. Each instrument can have one assignment, so either confirmation command replaces its previous control. To link a second instrument in reverse, type `learn 2 0 -24`, move the same fader and type `learn confirm`. The two numbers set dB at positions 0 and 127. Omitting them keeps that instrument's range or starts a new assignment at −24 to 0 dB.
 
-During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Changing scenes or losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64) and [assigned scene buttons](#switch-scenes-with-midi-buttons). Scene buttons stay active during fader Learn. Set the fader to absolute mode first.
+During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Changing scenes or losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64) and assigned buttons. [Scene buttons](#switch-scenes-with-midi-buttons) and [Panic](#assign-a-panic-button) stay active during fader Learn. Set the fader to absolute mode first.
 
 Every open input can supply a fader. For a separate controller with no assignments yet, list it last and give its position with `--controller N` when creating or reopening a VST3 rack.
 
@@ -317,14 +335,14 @@ If the input goes offline, instruments keep playing. Check the connection and ty
 
 While playing VST3 instruments, type **save Sunday Session.rindra** and press Enter. Use the path as written, without shell quotes. Wait for **Saved rack**. Each save creates a new file. Choose a different name to keep another version.
 
-To reopen it, provide the local output and all inputs used by the saved notes, pedals, faders and scene buttons in their original order. Use the usual plugin folders or specify one or more trusted locations by repeating the search option.
+To reopen it, provide the local output and all inputs used by the saved notes, pedals, faders and buttons in their original order. Use the usual plugin folders or specify one or more trusted locations by repeating the search option.
 
 ```sh
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra'
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra' --plugins '/path/to/instruments'
 ```
 
-The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses and sends, the current scene’s Main edits and the levels and mutes remembered for other scenes. Saving creates a new file and leaves the original intact. Racks with MIDI scene buttons use schema 10. Earlier racks open with no buttons assigned. Without buttons, explicit starting pitch or scene preferences use schema 9, a scene list alone uses schema 8 and an ordinary rack uses schema 7.
+The rack stores each prepared patch, input position, key and velocity ranges, velocity response, layer transpose mode, pedal settings and MIDI fader assignment. It includes all buses and sends, the current scene’s Main edits and the levels and mutes remembered for other scenes. Saving creates a new file and leaves the original intact. Racks with Panic buttons use schema 11. Racks with scene buttons alone use schema 10. Earlier racks open with no buttons assigned. Without buttons, explicit starting pitch or scene preferences use schema 9, a scene list alone uses schema 8 and an ordinary rack uses schema 7.
 
 Racks from schemas 1–6 open with no MIDI fader assignments. Schemas 1–5 follow each layer's own pedal immediately. Schemas 1–4 keep their velocity ranges and use immediate linear response. Layers from schemas 1–3 follow global transpose. Schemas 1 and 2 use the full keyboard. Schema 1 gains become independent Main and Monitor sends.
 
@@ -343,6 +361,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 | `scene 2 remember-main off` | [Edit scene settings](#configure-scene-recall) without switching. This example restores saved Main levels on return. |
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
 | `learn scene next` | [Learn a momentary scene button](#learn-a-scene-button). Use `previous` or a scene number for other actions. |
+| `learn panic` | [Assign a Panic button](#assign-a-panic-button). Press it once, review, confirm and release. |
 | `learn N [FROM_DB TO_DB]` | [Learn a MIDI fader](#learn-a-main-fader) for instrument N on Main. Review the result, then use `learn confirm`, `learn replace` or `learn cancel`. |
 | `retry return` | Reopen the console input chosen at launch after an input failure. |
 | `send 2 monitor -24` | Set instrument 2's Monitor send to −24 dB. A group name can replace the instrument number. |
@@ -350,7 +369,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 | `save FILE.rindra` | Write and verify a new VST3 rack in the background. |
 | `retry 2` | Reload offline instrument 2. Wait for the rejoin message and play a fresh note. Only one retry runs at a time. |
 | `transpose 2` | Raise new notes on layers that follow global transpose by two semitones. Use −48 through 48, or 0 to reset. Held keys keep their original releases. |
-| `panic` or `p` | Clear sounding notes, pedals and pending attacks on the next render block. |
+| `panic` or `p` | Clear sounding notes, pedals and pending attacks on the next render block. Cancel earlier scene changes still pending. |
 | `quit` or `q` | Stop playback. Closing standard input also ends the session. |
 
 The preview supports audio callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. VST3 processing adds a fixed delay of `--frames` samples (2.67 ms at 48 kHz and 128 frames). Plugin-reported latency is displayed separately and is currently uncompensated. A larger callback than the prepared size stops playback. Try increasing `--frames` if a device needs larger buffers or a worker repeatedly misses its deadline. Panic reloads each captured patch. If capture was unavailable, it tries the original preset or plugin default. A slow reload can leave a layer muted. Use the retry command to recover it.
