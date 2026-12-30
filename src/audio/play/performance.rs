@@ -45,20 +45,7 @@ fn private_vst3_performance() {
             "1,2",
             "--scene",
             "3",
-            "--scene-cc",
-            "3",
-            "16",
-            "80",
-            "next",
-            "--scene-cc",
-            "3",
-            "16",
-            "81",
-            "previous",
-            "--scene-cc",
-            "3",
-            "16",
-            "82",
+            "--controller",
             "3",
             "--start-transpose",
             "-2",
@@ -143,6 +130,30 @@ fn private_vst3_performance() {
     let mut console = original.stdin.take().unwrap();
     let mut output = BufReader::new(original.stdout.take().unwrap()).lines();
     wait_for(&mut output, "VST3 instruments");
+    // Learn the spare controller from scratch. Remap the last button while
+    // playing scene 1. Neither its old nor its new action may fire on review.
+    for (cc, target, action) in [
+        (80, "next", "next"),
+        (81, "previous", "previous"),
+        (82, "2", "scene 2"),
+        (82, "3", "scene 3"),
+    ] {
+        writeln!(console, "learn scene {target}").unwrap();
+        wait_for(&mut output, &format!("MIDI Learn armed · {action}"));
+        buttons.send(&[0xbf, cc, 64]).unwrap();
+        let proposed = format!("input 3 · Ch 16 · CC {cc} → {action}");
+        if target == "3" {
+            wait_for(&mut output, "Existing scene button · scene 2");
+        }
+        wait_for(&mut output, &format!("Proposed scene button · {proposed}"));
+        let command = if target == "3" { "replace" } else { "confirm" };
+        writeln!(console, "learn {command}").unwrap();
+        wait_for(&mut output, &format!("MIDI Learn assigned · {proposed}"));
+        buttons.send(&[0xbf, cc, 127]).unwrap(); // held across confirmation
+        buttons.send(&[0xbf, cc, 0]).unwrap();
+    }
+    writeln!(console, "scenes").unwrap();
+    wait_for(&mut output, "Scene 1 · instruments 1,2,3 · selected");
     // Discover an unassigned control, then save while a second assignment
     // to the same control is still awaiting confirmation.
     writeln!(console, "learn 1 -30 -6").unwrap();
