@@ -18,7 +18,9 @@ This browser preview simulates both computers, all signals and one saved rack. *
 
 ## Find a silent signal
 
-The same three meters appear on every screen. Inspect them in order while holding a fresh note. A MIDI reading alone is enough to check the keyboard before loading a sound.
+For live audio, type [`meters` in the CLI](../README.md#find-a-silent-signal). See the [recorded checks](pipewire-baseline.md#live-meter-readings).
+
+In the walkthrough, the same three meters appear on every screen. Inspect them in order while holding a fresh note. A MIDI reading alone is enough to check the keyboard before loading a sound.
 
 | What you see | Where to look | Try in the walkthrough |
 |---|---|---|

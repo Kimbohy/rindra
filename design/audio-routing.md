@@ -21,6 +21,16 @@ The [player](../src/audio/play/mod.rs) prepares a plan from the [rack](project-s
 
 The [controller](../src/audio/play/mix/controls.rs) resolves names and converts dB to linear gain outside the audio callback. It queues up to 32 fixed-size edits and updates the in-memory rack only when the queue accepts an edit. At each block boundary the callback applies the edits waiting at that point. Routing changes require a new launch.
 
+### Live meters
+
+The [`meters` command](../README.md#find-a-silent-signal) reports a snapshot during playback. [MIDI activity](../src/midi/activity.rs) uses one atomic word per input for the last valid note or CC 0–119 and its arrival time in milliseconds. Activity expires after one second. It includes messages consumed by Learn and notes outside a layer’s ranges. A disconnected input takes precedence over the previous message.
+
+For each successful block the [player](../src/audio/play/meters.rs) takes the maximum absolute value separately for left and right. It reads only the active frames of each online instrument’s original stereo buffer and each assigned mix after its master. The control thread applies the same ±0.25 ceiling as the device adapter to the output peak before converting it to dBFS. A higher original peak adds a warning. This measures the samples before conversion to the hardware format.
+
+The audio callback publishes a fixed-size reading through a separate 64-slot queue. The control thread keeps up to 1,024 blocks from the last 200 ms by callback time. Panic and changes to the set of online instruments clear the peak history. A muted output shows only its latest block, including the one-block fade. On unmute the new peak window starts with the first unmuted block. If the queue fills, the renderer skips metering until the reader discards the backlog. The CLI reports a missing reading until a fresh block arrives. Meter history stays out of rack files.
+
+[Player tests](../src/audio/play/tests/meters.rs) cover variable block sizes, stale readings, disconnect, sustain, mute, Panic, stereo peaks and the output ceiling. [Private PipeWire recordings](pipewire-baseline.md#live-meter-readings) compare displayed peaks with recorded samples.
+
 ### Multiple pairs on one device
 
 [Local assignments](../README.md#assign-stereo-output-pairs) bind distinct outputs and monitors to non-overlapping pairs on one device. The player checks the pairs against the reported channel count before opening keyboards or loading instruments. One explicit assignment replaces the default. Neither the device nor the pair numbers travel with the rack.

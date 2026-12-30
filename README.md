@@ -42,7 +42,28 @@ cargo build --locked --workspace --release --all-features
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --frames 128
 ```
 
-Replace the quoted IDs with the ones from the lists. Start at low volume. For two keyboards, put both input IDs after the output ID. Without a plugin each input gets a separate 32-voice sine instrument with velocity and channel-specific sustain. Omit `--frames` in sine mode for the device default. Play the same note on both keyboards and release just one to hear the other continue.
+Replace the quoted IDs with the ones from the lists. Start at low volume. While playing, type [`meters`](#find-a-silent-signal) to check the signal path. For two keyboards, put both input IDs after the output ID. Without a plugin each input gets a separate 32-voice sine instrument with velocity and channel-specific sustain. Omit `--frames` in sine mode for the device default. Play the same note on both keyboards and release just one to hear the other continue.
+
+### Find a silent signal
+
+Hold a note and type **`meters`** during playback. The command prints one snapshot. Type it again after each change. In this example, Monitor carries the note while Main is muted.
+
+```text
+Meters · last MIDI message within 1 s · stereo peaks over up to 200 ms
+MIDI 1 · Ch 1 · note on 69 · velocity 127
+Instrument 1 · input 1 · L -32.0 dBFS · R -32.0 dBFS
+Output main · pair 1 (channels 1–2) · muted · silent
+Output monitor · pair 2 (channels 3–4) · L -32.0 dBFS · R -32.0 dBFS
+```
+
+| Reading | What to check |
+|---|---|
+| **MIDI** shows `idle` | Play a fresh note. Each input shows its latest note, sustain or CC message for one second. A held or sustained note can keep sounding after that. For `disconnected`, check the port and restart with the current input ID. |
+| **Instrument** shows `silent` | Check the selected scene, keyboard, key and velocity ranges and patch. The meter reads the instrument before its sends. For an offline VST3, check the error and use `retry N` after fixing the cause. |
+| **Output** shows `silent` | Type `mix` and check sends and master levels. For a muted Main, use `master main unmute`. An unassigned Main needs an [output pair](#assign-stereo-output-pairs) at launch. |
+| **Output** has a level but the room is silent | Check the pair number, device, physical connections and listening level. The meter ends at the samples Rindra sends to the device. |
+
+Left and right peaks are in dBFS, decibels relative to digital full scale. A reading closer to zero is louder. `limited` means the preview reduced at least one sample to its output ceiling of ±0.25 (about −12 dBFS). Lower the sends or master if you see it. A single block can show a fading level as a mute takes effect. If the player has no recent audio block, try `meters` again.
 
 ### Play one or more VST3 instruments
 
@@ -238,7 +259,7 @@ By default, Rindra plays `main` on the first stereo pair. Use `--mix monitor` to
   --bus monitor phones --send 1 phones -12 --mix phones
 ```
 
-Hold a note and type `send 1 phones -24`, then `master phones mute` and `master phones unmute`. Type `mix` to see output assignments and check all levels.
+Hold a note and type `send 1 phones -24`, then `master phones mute` and `master phones unmute`. Type `mix` to see output assignments and fader settings. Type [`meters`](#find-a-silent-signal) to check the resulting audio.
 
 To control two instruments together on Main, route them through a group. Removing their direct sends to Main avoids hearing each instrument twice. Their Monitor sends stay independent.
 
@@ -359,6 +380,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 | `scenes` | List scenes, their instruments, recall settings, the current selection and MIDI buttons. |
 | `scene 2` | [Switch to scene 2](#switch-scenes) for new notes. Held keys and sustain keep their original releases. |
 | `scene 2 remember-main off` | [Edit scene settings](#configure-scene-recall) without switching. This example restores saved Main levels on return. |
+| `meters` | [Check the signal path](#find-a-silent-signal) from each MIDI input through the instruments to the assigned outputs. |
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
 | `learn scene next` | [Learn a momentary scene button](#learn-a-scene-button). Use `previous` or a scene number for other actions. |
 | `learn panic` | [Assign a Panic button](#assign-a-panic-button). Press it once, review, confirm and release. |
@@ -374,7 +396,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 
 The preview supports audio callbacks up to 8,192 frames. It timestamps MIDI on arrival and maps the preceding block of events into the next buffer. This preserves note spacing within the block and adds buffering. Actual key-to-sound latency remains unmeasured. VST3 processing adds a fixed delay of `--frames` samples (2.67 ms at 48 kHz and 128 frames). Plugin-reported latency is displayed separately and is currently uncompensated. A larger callback than the prepared size stops playback. Try increasing `--frames` if a device needs larger buffers or a worker repeatedly misses its deadline. Panic reloads each captured patch. If capture was unavailable, it tries the original preset or plugin default. A slow reload can leave a layer muted. Use the retry command to recover it.
 
-Without a physical keyboard on Debian, run `./scripts/check-pipewire.sh --play` after the combined release build. The [two-keyboard test](design/pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) records a virtual output and checks the notes, velocity and silence automatically.
+Without a physical keyboard on Debian, run `./scripts/check-pipewire.sh --play` after the combined release build. The [two-keyboard test](design/pipewire-baseline.md#midi-to-audio-on-two-virtual-keyboards) records a virtual output and checks the notes, velocity and silence. It also compares [eight meter readings](design/pipewire-baseline.md#live-meter-readings) with the recorded peaks.
 
 ## Run the offline session
 

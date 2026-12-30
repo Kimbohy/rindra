@@ -279,3 +279,18 @@ With one surviving worker, one replacement and one offline instrument, the test 
 | 48,000 | 256 | 440 | 1 | 0 / 0 |
 
 All four private PipeWire recordings passed with Nekobi 1.1.0 on Debian. The player reported zero output xruns. The measurement windows are relative to recorded notes and test markers. Physical button latency remains unmeasured.
+
+## Meter readings during worker recovery
+
+On 30 December 2026, the [live test](../src/audio/play/performance.rs) at `a710cdf` checked [meters](../README.md#find-a-silent-signal) with three Nekobi 1.1.0 workers on Debian. The test stalled instrument 2 and killed instrument 3. After 350 ms, both read `offline` while instrument 1 continued playing C4. A second snapshot 250 ms after instrument 2 rejoined showed it as `silent` before any new note. Instrument 3 remained offline.
+
+Each pair of values below shows the peak of instrument 1 followed by Main, in dBFS. Left and right matched. The saved send lowered Main by 18 dB throughout.
+
+| Rate (Hz) | Frames | After failure, instrument 1 → Main | After retry, instrument 1 → Main | Late callbacks on survivor / replacement |
+|---:|---:|---:|---:|---:|
+| 44,100 | 128 | −25.5 → −43.5 | −26.4 → −44.4 | 0 / 1 |
+| 44,100 | 256 | −25.5 → −43.5 | −26.4 → −44.4 | 0 / 0 |
+| 48,000 | 128 | −25.8 → −43.8 | −26.9 → −44.9 | 1 / 1 |
+| 48,000 | 256 | −25.8 → −43.8 | −26.8 → −44.8 | 0 / 0 |
+
+All four private PipeWire recordings passed the [audio checks](../scripts/check-live.py), including A4 after Panic. The longest near-silent stretch during the initial hold was one frame in each recording. The player reported zero over-budget renders and zero output xruns. The [sine test](pipewire-baseline.md#live-meter-readings) separately compares the displayed output levels with recorded samples.

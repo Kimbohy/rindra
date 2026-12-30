@@ -60,6 +60,25 @@ On 22 December the extended test at `3a96179` selected a custom monitor named `p
 
 The render measurement includes event collection, routing, synthesis, mixing and output conversion. The test does not measure physical key-to-sound latency, time to detect a device change, or performance with external plugins. A physical keyboard, sustain pedal and Windows 11 run remain pending.
 
+## Live meter readings
+
+On 30 December 2026, three runs of `./scripts/check-pipewire.sh --play` at `a710cdf` checked [live meters](../README.md#find-a-silent-signal) on Debian. Two virtual MIDI keyboards played the built-in sine instruments at 48 kHz and 128 frames. The player routed the `phones` monitor to pair 1 and reported Main as unassigned.
+
+The [recording check](../scripts/check-keyboard.py) verifies that the recorded channels are equal and identifies A4 and A5 in 25 ms windows. For each state lasting at least five windows, it measures the peak in the middle window, away from note changes and gain ramps. Both displayed channels matched their recording to the displayed precision of 0.1 dB in all 24 snapshots. The peak of the overlapping notes varies with their relative phase.
+
+| State | Peak per channel on phones (dBFS) |
+|---|---:|
+| Pedal holds A4 after key release | −32.0 |
+| A4 and A5 overlap | −27.0 in run 1, −26.0 in runs 2 and 3 |
+| A5 continues after keyboard 1 disconnects | −32.0 |
+| Lower the send by 20 dB while instrument 2 stays at −32.0 dBFS | −52.0 |
+| Mute the monitor master | `muted · silent` |
+| Restore the send and unmute | −32.0 |
+| Panic | `silent` |
+| Play A4 at velocity 64 with live transpose +12 | −38.0 |
+
+The worst render in each run took 0.119, 0.052 and 0.131 ms respectively. The player reported zero over-budget renders and zero output xruns. In a separate four-channel `--pairs` run, muting Main left Monitor playing at −32.0 dBFS. The test also checked the reverse and swapped the pairs on restart. See the [VST3 worker readings](live-vst3.md#meter-readings-during-worker-recovery) for the offline and retry cases.
+
 ## Independent stereo pairs
 
 On 22 December 2026, the [release player](../src/audio/play/mod.rs) at `846c18c` used two stereo pairs on one four-channel virtual device. Run the [private test](../scripts/check-pipewire.sh) with the same prerequisites as the keyboard test above.
