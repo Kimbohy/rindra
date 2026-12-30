@@ -1,10 +1,10 @@
 # Rindra development handoff
 
-Updated 30 December 2026. **Live signal meters** are implemented. The next priority is **the shared control API for optional AI-assisted setup**. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
+Updated 30 December 2026. **Shared session status and read-only MCP inspection** are implemented. The next step is **a locally approved Monitor send adjustment**. [Product decisions](design/conception.md) and the linked studies contain the detailed design.
 
 ## When the user says “continue”
 
-1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `a710cdf`.
+1. Read [AGENTS.md](AGENTS.md). Run `git status -sb` and `git log --oneline -10`. Check for work newer than this summary, including uncommitted user changes. The last implementation milestone ends at `c9a3b13`.
 2. Read the [agreed direction and design index](design/conception.md#agreed-direction) and the detailed sections for the feature in progress. Keep confirmed decisions distinct from proposals, examples and test results. A later correction takes precedence over an earlier option.
 3. Start at the first unfinished item below. The user prefers autonomous progress on routine decisions and focused local commits after checks and staged review. Respect newer requests.
 4. Record new product decisions and corrections in the relevant design notes. Keep this file current with completed work, checks and the next action. Keep machine-specific files, personal racks and plugin binaries out of Git.
@@ -30,9 +30,10 @@ See [MIDI routing](design/midi-routing.md) for layer behavior and [audio routing
 - [x] **MIDI Learn for scene buttons** (`2bc9baa`, `b86f3ea`). [Learn](README.md#learn-a-scene-button) captures a fresh press for Next, Previous or direct selection. Replacing an existing button or linked faders requires `learn replace`. Confirming while held waits for a release before the next switch. [Tests](src/audio/play/tests/buttons/learn.rs) cover cancellation, unplug, conflicts and a second button changing scenes. [Rack tests](src/audio/play/rack/tests/buttons.rs) verify snapshots before and after confirmation. [Recordings](design/live-vst3.md#learning-scene-buttons) use a dedicated controller learned during playback and reopened in schema 10.
 - [x] **MIDI Panic buttons** (`b8a7b17`, `3ee4855`). [Learn Panic](README.md#assign-a-panic-button) or assign one or more momentary CCs with `--panic-cc`. Assigned Panic buttons stay active throughout Learn and bypass the queues. [Player tests](src/audio/play/tests/buttons/panic.rs) cover pending switches, an offline worker, full queues, held notes, confirmation and independent pairs. [Schema 11](design/project-storage.md#implemented-rack-snapshots) saves only confirmed sources. [Recordings](design/live-vst3.md#midi-panic-button) check silence and a fresh A4 after reopening.
 - [x] **Live signal meters** (`d14fbed`, `a710cdf`). [`meters`](README.md#find-a-silent-signal) shows recent MIDI activity, instrument peaks before sends and each assigned stereo output after mixing. It distinguishes offline instruments, muted outputs and an unassigned Main. [Player tests](src/audio/play/tests/meters.rs), [24 recorded readings](design/pipewire-baseline.md#live-meter-readings) and [worker recovery tests](design/live-vst3.md#meter-readings-during-worker-recovery) cover sustain, mute, disconnect, retry and Panic.
-- [ ] **Start here.** Implement a versioned [shared session snapshot](design/ai-control.md#development-order) for MIDI, instruments, scenes and mixer inspection. Share meter readings with the live CLI and test privacy, recall and loss of signal.
-- [ ] **Local read-only MCP.** Connect a separate assistant process to an opted-in player. Verify the tool against live readings and test client failure during recorded playback.
-- [ ] **Approved Monitor adjustment.** Preview a reduction to an existing send. Require local approval, reject stale requests and test cancel, history, undo and Main isolation before exposing a proposal tool.
+- [x] **Shared session status** (`95134ef`). [`status`](design/ai-control.md#session-snapshot) exposes a versioned [Rust snapshot](crates/rindra-control/src/lib.rs). The CLI and `meters` share the same input activity and rendered levels. Accepted mix settings can precede the audio block. [Tests](src/audio/play/tests/meters.rs) cover privacy, scene recall, mute, Panic and missing readings.
+- [x] **Read-only MCP on Linux** (`5ab5f34`, `c9a3b13`). [Opt in with `--inspect`](README.md#ask-an-assistant-to-inspect-a-live-session). The [separate adapter](crates/rindra-mcp/src/server.rs) exposes `rindra_status`. [Recordings](design/pipewire-baseline.md#read-only-mcp-during-playback) cover rejected commands, adapter loss, reconnect and `inspect off`. Windows local inspection and third-party assistant testing remain open.
+- [ ] **Start here.** Implement the first [approved mixer change](design/ai-control.md#development-order) locally. Preview a level reduction for one existing instrument send to Monitor. Show the original and requested dB values. Reuse the [mixer controls](src/audio/play/mix/controls.rs) and require local confirmation. Test cancel, expiry, stale proposals, duplicate confirmation, full queues, scene change, Panic, history, undo and unchanged Main. Once verified, add an explicitly enabled Setup proposal tool with cancellation on disconnect. Keep `--inspect` read-only.
+- [ ] **Windows inspection.** Test a private local transport for the same snapshot on Windows 11 with independent player and adapter lifetimes.
 - [ ] **Native editor.** Test the [native editor](design/first-playable.md#what-belongs-in-the-first-build) inside Rindra’s [isolated instrument worker](crates/rindra-worker/src/live.rs). Follow the [window plan](design/gui-comparison.md#the-plugin-editor-belongs-to-its-instrument). Open, close and reopen Nekobi’s editor on the same playing instance while a note sustains. Check the recording for gaps and keep window operations and waits out of the device callback. Test Kars without an editor, timeout, failure and process cleanup. Report Debian and Windows results separately. Keep the existing preparation snapshots until live state capture is proven separately.
 - [ ] **Assisted rack creation.** Prove edited state capture, then add setup proposals for layers, scenes and saving a new verified copy. Follow the [later milestones](design/ai-control.md#development-order) for setlists, chat and voice.
 
@@ -43,6 +44,7 @@ See [MIDI routing](design/midi-routing.md) for layer behavior and [audio routing
 | Musical core | [Rust engine](crates/rindra-core/src/engine.rs) and [tests](crates/rindra-core/tests) cover timed MIDI, scenes, held notes, sustain, velocity, transpose, controller pickup and worker generations. The live CLI uses the same scene command. |
 | Devices and live player | [CLI guide](README.md#mix-instruments-and-monitors) and [PipeWire tests](design/pipewire-baseline.md). Multiple MIDI inputs, sine preview, native VST3 layers, prepared scenes with configurable recall and learnable MIDI buttons for scenes and Panic, key and velocity ranges, velocity curves and ramps, shared sustain, MIDI Learn and Pickup for Main faders, groups, independent mixes, live sends and masters, [signal meters](README.md#find-a-silent-signal), multiple stereo pairs on one device, optional private console capture, global and per-layer transpose. |
 | Plugin isolation | [Scanner and probe](design/vst3-baseline.md), [live results](design/live-vst3.md) and [shared transport](crates/rindra-transport/src/lib.rs). One process per instance. Keep allocation, disk access, plugin calls and blocking waits out of the device callback. |
+| Optional AI assistance | [Permissions and roadmap](design/ai-control.md). The Linux [inspection socket](src/audio/play/inspect.rs) offers one-way session reads. Never pass client bytes to the console. Keep the SDK in the companion and playback independent of any model, network or subscription. |
 | Rack files | [Schemas 7–11 with schema 1–6 import](design/project-storage.md#implemented-rack-snapshots), [storage](src/audio/play/rack.rs) and [recovery](src/audio/play/recovery.rs). Capture at preparation, import presets, save a new verified SQLite file, reopen by class/vendor/version and retry one offline layer on fresh notes. No live patch editor, overwriting, drafts or revision history yet. |
 
 ## Decisions to carry forward
@@ -67,20 +69,21 @@ cargo test --locked --release --workspace --all-features
 cargo build --locked --release --workspace --all-features
 ```
 
-For live changes, build both release binaries as above. The [private PipeWire checks](design/live-vst3.md#reproduce-on-linux) use virtual MIDI and recorded audio. The local synth path below is for this checkout. Use a trusted Nekobi bundle if the fixture is absent.
+For live changes, build the workspace as above, including the optional `rindra-mcp` companion on Linux. The [private PipeWire checks](design/live-vst3.md#reproduce-on-linux) use virtual MIDI and recorded audio. The local synth path below is for this checkout. Use a trusted Nekobi bundle if the fixture is absent.
 
 ```sh
 export RINDRA_TEST_SYNTH="$PWD/.rindra-local/fixtures/usr/lib/vst3/Nekobi.vst3"
 cargo test --locked --release -p rindra --all-features two_virtual_keyboards_survive_one_unplug -- --ignored
 cargo test --locked --release -p rindra-worker -- --ignored
 ./scripts/check-pipewire.sh --play
+./scripts/check-pipewire.sh --mcp
 ./scripts/check-pipewire.sh --pairs
 ./scripts/check-pipewire.sh --return
 ./scripts/check-pipewire.sh --vst3
 RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 ```
 
-The meter changes passed formatting, Clippy, the release build and 170 workspace tests in each of debug and release on Debian. All seven ignored checks passed separately, including both Nekobi worker tests, the virtual keyboard unplug and all four private PipeWire modes. [All 24 stereo readings](design/pipewire-baseline.md#live-meter-readings) matched three keyboard recordings to 0.1 dB. [Four VST3 recordings](design/live-vst3.md#meter-readings-during-worker-recovery) passed at 44.1 and 48 kHz with 128 and 256 frames. The known DPF controller and teardown warnings remain. Physical keyboards, faders and foot controllers remain untested.
+The inspection changes passed formatting, Clippy, the release build and 177 workspace tests in each of debug and release on Debian. All seven ignored checks passed separately. [Three MCP recordings and one with sharing off](design/pipewire-baseline.md#read-only-mcp-during-playback) passed all 32 stereo comparisons. The independent pairs, private return and 48 kHz / 128-frame Nekobi recovery recordings also passed. Earlier [VST3 meter results](design/live-vst3.md#meter-readings-during-worker-recovery) cover both rates and buffer sizes. Keep the earlier DPF controller and teardown warnings in mind. Physical keyboards, faders and foot controllers remain untested.
 
 An earlier 48 kHz / 128-frame trial failed the initial C4 hold check before the scene sequence. The recording has two 128-frame gaps. The [diagnostic notes](design/live-vst3.md#switching-prepared-scenes) include the frame positions and graph errors. Local evidence is under `target/rindra-vst3.s3oMco`. That revision used four onset times relative to the initial C4. The recall checks use seven. Use the matching [recording check](scripts/check-live.py) for each revision.
 

@@ -65,6 +65,36 @@ Output monitor · pair 2 (channels 3–4) · L -32.0 dBFS · R -32.0 dBFS
 
 Left and right peaks are in dBFS, decibels relative to digital full scale. A reading closer to zero is louder. `limited` means the preview reduced at least one sample to its output ceiling of ±0.25 (about −12 dBFS). Lower the sends or master if you see it. A single block can show a fading level as a mute takes effect. If the player has no recent audio block, try `meters` again.
 
+### Ask an assistant to inspect a live session
+
+On Linux, an optional local MCP server lets an assistant answer questions like “Why is there sound in Monitor but no sound on Main?” It exposes one read-only tool, `rindra_status`. The assistant cannot change levels, play notes, load plugins, save files or stop the player through this tool.
+
+**Check what you share first.** During ordinary playback, type `status` to preview the [session data](design/ai-control.md#session-snapshot). It includes recent MIDI messages, instrument settings, scene membership, bus names, levels and meter readings. It excludes audio samples, device IDs, paths and plugin state. Other processes running as your user can read the shared socket. Your assistant may send tool results to its provider. Use a trusted local client and model to keep the interaction offline.
+
+1. Use the [combined release build](#find-native-vst3-plugins). Start the player with `--inspect` added to your usual options.
+
+   ```sh
+   ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --frames 128 --inspect
+   ```
+
+2. Leave the player running. Find the line starting with `Read-only inspection · rindra-mcp`. In your assistant's **stdio MCP server** settings, use the absolute path to `target/release/rindra-mcp` as the command. Pass the socket path printed by this player as its only argument. For clients using `mcpServers`, replace both example paths below.
+
+   ```json
+   {
+     "mcpServers": {
+       "rindra": {
+         "command": "/path/to/rindra/target/release/rindra-mcp",
+         "args": ["/tmp/rindra-EXAMPLE/status.sock"]
+       }
+     }
+   }
+   ```
+
+3. Hold a note and ask the assistant to call `rindra_status` and trace the signal. If the reading is unavailable, play a fresh note and ask again. Use `meters` in Rindra to compare.
+4. Type `inspect off` in Rindra to stop sharing while you keep playing. Disconnecting the assistant leaves playback running. Each new launch starts with sharing disabled unless you specify `--inspect` again. Each enabled session has its own socket path.
+
+See the [AI setup plan](design/ai-control.md) for permission modes and future editing controls. You can use Rindra without an assistant or account.
+
 ### Play one or more VST3 instruments
 
 Use the complete paths from `scan`. Start with one instrument or layer two sounds on the same keyboard. In this example the strings join gradually from velocity 80 to 110.
@@ -382,6 +412,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 | `scene 2 remember-main off` | [Edit scene settings](#configure-scene-recall) without switching. This example restores saved Main levels on return. |
 | `meters` | [Check the signal path](#find-a-silent-signal) from each MIDI input through the instruments to the assigned outputs. |
 | `status` | Print one [JSON snapshot](design/ai-control.md#session-snapshot) of the current setup and readings. This works locally without an assistant. |
+| `inspect off` | On Linux, revoke [read-only sharing](#ask-an-assistant-to-inspect-a-live-session) for this session. |
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
 | `learn scene next` | [Learn a momentary scene button](#learn-a-scene-button). Use `previous` or a scene number for other actions. |
 | `learn panic` | [Assign a Panic button](#assign-a-panic-button). Press it once, review, confirm and release. |

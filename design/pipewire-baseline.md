@@ -79,6 +79,23 @@ The [recording check](../scripts/check-keyboard.py) verifies that the recorded c
 
 The worst render in each run took 0.119, 0.052 and 0.131 ms respectively. The player reported zero over-budget renders and zero output xruns. In a separate four-channel `--pairs` run, muting Main left Monitor playing at −32.0 dBFS. The test also checked the reverse and swapped the pairs on restart. See the [VST3 worker readings](live-vst3.md#meter-readings-during-worker-recovery) for the offline and retry cases.
 
+## Read-only MCP during playback
+
+At `c9a3b13` on 30 December 2026, the [private test](../scripts/check-pipewire.sh) compared the same two-keyboard performance with sharing off (`--play`) and on (`--mcp`). Each run used a 48 kHz stereo sink and 128 frames on Debian.
+
+The [test client](../src/audio/play/tests/inspection.rs) initialized the release MCP adapter over stdio, listed its single tool and checked that a Panic tool and a `quit` argument were rejected. With A4 sustained after key release, the client's `rindra_status` result matched the player's `status` for the version, mixer, scenes, instruments and outputs. The test killed the adapter during the hold. Playback continued through A5, keyboard loss and a send change.
+
+A fresh adapter observed the disconnected instrument and muted monitor. After `inspect off` its next request failed without returning the previous reading. Closing the adapter's standard input left the player available for unmute, Panic and a new transposed note.
+
+| Run | Worst player render (ms) | Over budget | Reported output xruns | Stereo readings matching the recording |
+|---|---:|---:|---:|---:|
+| Sharing off | 0.056 | 0 | 0 | 8 / 8 |
+| Sharing on, run 1 | 0.057 | 0 | 0 | 8 / 8 |
+| Sharing on, run 2 | 0.050 | 0 | 0 | 8 / 8 |
+| Sharing on, run 3 | 0.128 | 0 | 0 | 8 / 8 |
+
+An earlier test caught extra decimal digits when the adapter widened a peak from 32 to 64 bits. The [adapter tests](../crates/rindra-mcp/src/server.rs) now check that the same JSON decimal survives the round trip. Each run above passed the [recorded peak comparison](#live-meter-readings). This validates the local connection with a test client. Physical latency, stage loads and third-party assistants remain untested.
+
 ## Independent stereo pairs
 
 On 22 December 2026, the [release player](../src/audio/play/mod.rs) at `846c18c` used two stereo pairs on one four-channel virtual device. Run the [private test](../scripts/check-pipewire.sh) with the same prerequisites as the keyboard test above.

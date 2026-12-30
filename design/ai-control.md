@@ -14,7 +14,7 @@
 | “Prepare Sunday's songs.” | Draft scenes and a setlist from available sounds. Keep held notes, manual scene changes and Panic under the player's control. |
 | “Why is audio dropping out?” | Inspect timing, worker health and device errors when available. Separate measured failures from suggestions such as increasing the buffer. |
 
-These are goals. The [handoff](../HANDOFF.md) records what works today.
+The first diagnostic path is available through [Linux session inspection](../README.md#ask-an-assistant-to-inspect-a-live-session). The assistant sees instrument numbers and types. The musician identifies which layer is the piano. Changes, setlists and performance analysis remain goals. The [handoff](../HANDOFF.md) records current progress.
 
 ## Access and approval
 
@@ -45,6 +45,16 @@ During playback, `status` prints one JSON object on its own line. The [version 1
 | `audio` | Latest rendered block age in milliseconds, active scene if selected and global transpose in semitones. After expiration, overflow or a pending Panic reset, `audio` and output readings are null and instrument signals are `unavailable`. |
 
 The peak window is at most 200 ms. A null left or right dBFS value inside a valid peak means silence on that channel. A silent channel and an unavailable reading require different diagnostics. See the [timing rules](audio-routing.md#live-meters) and [tests](../src/audio/play/tests/meters.rs).
+
+## Read-only MCP on Linux
+
+The [player](../src/audio/play/inspect.rs) creates a fresh temporary directory with mode `0700` and a Unix socket only when launched with `--inspect`. An open session shares the snapshot with processes that can access that directory, including others running as the same user. Nothing listens on a network port. `inspect off` revokes access even if the ordinary command queue is full. A new player launch is required to share again.
+
+The [adapter](../crates/rindra-mcp/src/server.rs) uses the [official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) over stdio. Its only tool, `rindra_status`, takes no arguments. The launcher supplies the socket path. Each call opens a fresh connection, reads one reply, checks the version and decodes the shared type. Tool results include structured JSON and a text copy. An expired connection or invalid reply produces an error without cached readings.
+
+The control thread accepts at most one connection every 50 ms outside pending scene switches. It never reads client data. It writes at most 64 KiB in nonblocking mode and then closes the connection. The adapter allows one second to connect and read. Oversized sessions or a stalled connection can prevent inspection. The musician can still type `status` locally. The callback adds only the rendered scene and transpose to its existing fixed-size meter record.
+
+The [recording test](pipewire-baseline.md#read-only-mcp-during-playback) exercises client loss and revocation. It uses a test client without sending session data to any AI provider.
 
 ## Development order
 
