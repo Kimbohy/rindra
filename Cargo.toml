@@ -1,5 +1,12 @@
 [workspace]
-members = ["crates/rindra-control", "crates/rindra-transport", "crates/rindra-core", "crates/rindra-protocol", "crates/rindra-worker"]
+members = [
+    "crates/rindra-control",
+    "crates/rindra-core",
+    "crates/rindra-mcp",
+    "crates/rindra-protocol",
+    "crates/rindra-transport",
+    "crates/rindra-worker",
+]
 default-members = [".", "crates/rindra-core"]
 resolver = "3"
 

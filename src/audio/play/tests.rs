@@ -1,5 +1,7 @@
 mod buttons;
 mod faders;
+#[cfg(target_os = "linux")]
+mod inspection;
 mod learn;
 mod meters;
 mod scenes;
@@ -189,6 +191,7 @@ fn private_keyboard_performance() {
     let binary = std::env::var("RINDRA_TEST_PLAYER").expect("Use scripts/check-pipewire.sh --play");
     let (a, mut first) = keyboard("left");
     let (b, mut second) = keyboard("right");
+    let adapter = std::env::var_os("RINDRA_TEST_MCP");
     let mut child = Command::new(binary)
         .args([
             "play",
@@ -214,19 +217,30 @@ fn private_keyboard_performance() {
             "--mix",
             "phones",
         ])
+        .args(adapter.as_ref().map(|_| "--inspect"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut console = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut socket = None;
     loop {
         let line = lines.next().expect("Player exited during startup").unwrap();
         println!("{line}");
+        if let Some(path) = line.strip_prefix("Read-only inspection · rindra-mcp ") {
+            socket = Some(path.to_owned());
+        }
         if line.starts_with("Sine instrument") {
             break;
         }
     }
+    assert_eq!(adapter.is_some(), socket.is_some());
+    let inspect = || {
+        adapter
+            .as_ref()
+            .map(|binary| inspection::Client::connect(binary, socket.as_deref().unwrap()))
+    };
     let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
     pause(300);
     first.send(&[0x90, 69, 127]).unwrap();
@@ -238,6 +252,11 @@ fn private_keyboard_performance() {
     assert!(held.contains("MIDI 1 · Ch 1 · note off 69"));
     assert!(held.contains("Instrument 1 · input 1 · L -32.0 dBFS"));
     assert!(held.contains("Output main · unassigned"));
+    if let Some(mut client) = inspect() {
+        client.check_held_note(&mut console, &mut lines);
+        // Kill the assistant side while the first keyboard still sustains A4.
+        client.kill();
+    }
     second.send(&[0x9f, 81, 127]).unwrap();
     pause(350);
     read_meters(&mut console, &mut lines, "phones");
@@ -254,6 +273,9 @@ fn private_keyboard_performance() {
     pause(300);
     let muted = read_meters(&mut console, &mut lines, "phones");
     assert!(muted.contains("muted · silent"));
+    if let Some(mut client) = inspect() {
+        client.check_revocation(&mut console, &mut lines);
+    }
     writeln!(console, "send 2 phones 0").unwrap();
     writeln!(console, "master phones unmute").unwrap();
     pause(300);

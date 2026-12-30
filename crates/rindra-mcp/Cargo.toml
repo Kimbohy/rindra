@@ -1,0 +1,17 @@
+[package]
+name = "rindra-mcp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Optional read-only MCP adapter for a running Rindra session"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rindra-control = { path = "../rindra-control" }
+rmcp = { version = "=3.17.1", default-features = false, features = ["server", "macros", "transport-io"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+tokio = { version = "=1.55.1", features = ["rt", "macros", "net", "time", "io-util"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "=3.27.0"

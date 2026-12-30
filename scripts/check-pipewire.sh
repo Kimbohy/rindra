@@ -10,8 +10,8 @@ if [[ ${1:-} != --isolated ]]; then
     exec dbus-run-session -- bash "$0" --isolated "$@"
 fi
 shift
-if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play && $1 != --vst3 && $1 != --pairs && $1 != --return ) ]]; then
-    echo "Usage: $0 [--play|--vst3|--pairs|--return]" >&2
+if [[ $# -gt 1 || ( $# -gt 0 && $1 != --play && $1 != --mcp && $1 != --vst3 && $1 != --pairs && $1 != --return ) ]]; then
+    echo "Usage: $0 [--play|--mcp|--vst3|--pairs|--return]" >&2
     exit 1
 fi
 binary=./target/release/rindra
@@ -19,6 +19,12 @@ test -x "$binary" || { echo "Build the release audio binary first." >&2; exit 1;
 tmp=$(mktemp -d)
 children=()
 mode=${1:-}
+unset RINDRA_TEST_MCP
+if [[ $mode == --mcp ]]; then
+    export RINDRA_TEST_MCP=./target/release/rindra-mcp
+    test -x "$RINDRA_TEST_MCP" || { echo "Build rindra-mcp in release mode first." >&2; exit 1; }
+    mode=--play
+fi
 cleanup() {
     local status=$?
     for pid in "${children[@]}"; do kill "$pid" 2>/dev/null || true; done
