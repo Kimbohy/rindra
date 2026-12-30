@@ -1,8 +1,10 @@
 //! Absolute MIDI controls for direct instrument sends to Main. The control
 //! thread owns Pickup and the accepted mix. The renderer sees only gains.
+mod learn;
+
 use super::{Change, Mix, Routing};
 use crate::audio::play::options::Spec;
-use crate::midi;
+use crate::midi::{self, Source};
 use rindra_core::Pickup;
 use rtrb::Producer;
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,7 @@ impl MainFader {
 }
 
 struct Target {
+    instrument: usize,
     send: usize,
     from_db: f32,
     to_db: f32,
@@ -40,8 +43,33 @@ struct Target {
 }
 
 impl Target {
-    fn reset(&mut self, db: f32, position: Option<u8>) {
-        self.pickup = Pickup::new(self.from_db, self.to_db, db, position);
+    fn new(instrument: usize, mix: &Mix, from_db: f32, to_db: f32) -> Result<Self, &'static str> {
+        if from_db == to_db || ![from_db, to_db].iter().all(|db| (-60.0..=0.0).contains(db)) {
+            return Err("Choose two distinct fader endpoints from −60 to 0 dB.");
+        }
+        let name = (instrument + 1).to_string();
+        let send = mix
+            .sends
+            .iter()
+            .position(|s| s.from == name && s.to == "main")
+            .ok_or("Choose an instrument with a direct Main send.")?;
+        Ok(Self {
+            instrument,
+            send,
+            from_db,
+            to_db,
+            pickup: Pickup::new(from_db, to_db, mix.sends[send].level.db, None),
+            pending: None,
+        })
+    }
+
+    fn reset(&mut self, mix: &Mix, position: Option<u8>) {
+        self.pickup = Pickup::new(
+            self.from_db,
+            self.to_db,
+            mix.sends[self.send].level.db,
+            position,
+        );
         self.pending = None;
     }
 
@@ -67,11 +95,25 @@ struct Control {
     targets: Vec<Target>,
 }
 
-// Source identity is the input position, MIDI channel and controller number.
-pub(in crate::audio::play) struct MidiFaders(BTreeMap<(usize, u8, u8), Control>);
+impl Control {
+    fn rearm(&mut self, mix: &Mix, position: Option<u8>) {
+        self.position = position;
+        for target in &mut self.targets {
+            target.reset(mix, position);
+        }
+    }
+}
+
+pub(in crate::audio::play) struct MidiFaders {
+    instruments: usize,
+    controls: BTreeMap<Source, Control>,
+    ports: BTreeMap<usize, midi::ControlPort>,
+    learn: midi::Learn,
+    draft: Option<learn::Draft>,
+}
 
 impl MidiFaders {
-    pub fn prepare(layers: &[Spec], mix: &Mix) -> Result<Self, String> {
+    pub fn prepare(layers: &[Spec], mix: &Mix, instruments: usize) -> Result<Self, String> {
         let mut controls = BTreeMap::<_, Control>::new();
         for (i, layer) in layers.iter().enumerate() {
             let MainFader::Pickup {
@@ -87,60 +129,51 @@ impl MidiFaders {
             if !(1..=16).contains(&channel) || cc >= 120 || cc == 64 {
                 return Err("Choose channel 1–16 and CC 0–119, excluding sustain (64).".into());
             }
-            if from_db == to_db || ![from_db, to_db].iter().all(|db| (-60.0..=0.0).contains(db)) {
-                return Err("Choose two distinct fader endpoints from −60 to 0 dB.".into());
-            }
-            let name = (i + 1).to_string();
-            let send = mix
-                .sends
-                .iter()
-                .position(|s| s.from == name && s.to == "main")
-                .ok_or_else(|| {
-                    format!("Instrument {name} needs a direct Main send for --main-fader.")
-                })?;
-            let control = controls.entry((input, channel, cc)).or_default();
-            control.targets.push(Target {
-                send,
-                from_db,
-                to_db,
-                pickup: Pickup::new(from_db, to_db, mix.sends[send].level.db, None),
-                pending: None,
-            });
+            let target = Target::new(i, mix, from_db, to_db)
+                .map_err(|e| format!("Instrument {} · {e}", i + 1))?;
+            let control = controls.entry(Source { input, channel, cc }).or_default();
+            control.targets.push(target);
         }
-        Ok(Self(controls))
+        Ok(Self {
+            instruments,
+            controls,
+            ports: BTreeMap::new(),
+            learn: Default::default(),
+            draft: None,
+        })
     }
 
     pub fn connect(&mut self, input: usize, writer: &mut midi::Writer) {
-        for (&(source, channel, cc), control) in &mut self.0 {
-            if source == input {
-                control.reader = Some(writer.watch_control(channel, cc));
+        let mut port = writer.control_port(input, &self.learn, self.instruments);
+        for (source, control) in &mut self.controls {
+            if source.input == input {
+                control.reader = Some(port.watch(source.channel, source.cc));
             }
         }
+        self.ports.insert(input, port);
     }
 
     pub fn show(&self, mix: &Mix) {
-        for (&(input, channel, cc), control) in &self.0 {
+        for (source, control) in &self.controls {
             let position = match &control.reader {
                 None => "offline".into(),
                 _ => control
                     .position
                     .map_or_else(|| "unknown".into(), |v| v.to_string()),
             };
-            println!(
-                "MIDI fader · input {} · Ch {channel} · CC {cc} · position {position}",
-                input + 1
-            );
+            println!("MIDI fader · {source} · position {position}");
             for target in &control.targets {
                 target.show(mix);
             }
         }
+        self.preview(mix);
     }
 
     pub(super) fn edited(&mut self, mix: &Mix, index: usize) {
-        for control in self.0.values_mut() {
+        for control in self.controls.values_mut() {
             for target in &mut control.targets {
                 if mix.buses.len() + target.send == index {
-                    target.reset(mix.sends[target.send].level.db, control.position);
+                    target.reset(mix, control.position);
                     target.show(mix);
                     return;
                 }
@@ -154,36 +187,46 @@ impl MidiFaders {
         routing: &mut Routing,
         edits: &mut Producer<Change>,
     ) {
-        for (&(input, channel, cc), control) in &mut self.0 {
+        let generation = self.learn.generation();
+        for (source, control) in &mut self.controls {
             let Some(reader) = &mut control.reader else {
                 continue;
             };
+            if self.ports[&source.input].lost() {
+                control.reader = None;
+                control.rearm(mix, None);
+                continue;
+            }
             // Reserve one edit per linked target before consuming any movement.
             // A busy mixer leaves the sweep queued for the next poll.
-            let Ok(chunk) = edits.write_chunk_uninit(control.targets.len()) else {
+            let count = if self.draft.is_some() {
+                0
+            } else {
+                control.targets.len()
+            };
+            let Ok(chunk) = edits.write_chunk_uninit(count) else {
                 continue;
             };
             let Some(positions) = reader.positions() else {
-                if reader.lost() {
-                    control.reader = None;
-                } else {
-                    eprintln!(
-                        "Input {} · Ch {channel} · CC {cc} overflow · waiting for Pickup again.",
-                        input + 1
-                    );
-                }
-                control.position = None;
-                for target in &mut control.targets {
-                    target.reset(mix.sends[target.send].level.db, None);
-                }
+                eprintln!("{source} overflow · waiting for Pickup again.");
+                control.rearm(mix, None);
                 continue;
             };
             // Every crossing and endpoint matters even when the whole sweep
             // fits in one poll. Publish just the final gains in one batch.
-            for position in positions {
+            for motion in positions {
+                let position = motion.position;
+                // Include sweeps deferred by a busy mixer, and callbacks that
+                // finish writing after Learn ends. Never replay them as edits.
+                let hold = self.draft.is_some() || motion.generation != generation;
+                if hold && control.position == Some(position) {
+                    continue;
+                }
                 control.position = Some(position);
                 for target in &mut control.targets {
-                    if let Some(pickup) = &mut target.pickup {
+                    if hold {
+                        target.reset(mix, control.position);
+                    } else if let Some(pickup) = &mut target.pickup {
                         target.pending = Some(pickup.update(position));
                     }
                 }
@@ -200,5 +243,6 @@ impl MidiFaders {
                 Some(*change)
             }));
         }
+        self.poll_learn(mix);
     }
 }

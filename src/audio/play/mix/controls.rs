@@ -137,6 +137,11 @@ impl Controller {
     pub fn command(&mut self, options: &mut Options<'_>, line: &str) -> Result<(), &'static str> {
         let parts: Vec<_> = line.split_whitespace().take(5).collect();
         let (from, to, value) = match parts.as_slice() {
+            ["learn", args @ ..] => {
+                return options
+                    .midi_faders
+                    .command(&mut options.layers, &options.mix, args);
+            }
             ["mix"] => {
                 options.mix.show(&options.routing);
                 options.midi_faders.show(&options.mix);

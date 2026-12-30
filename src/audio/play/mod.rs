@@ -48,7 +48,7 @@ impl Controls {
                 "panic" | "p" => self.panic.store(true, Ordering::Release),
                 cmd if matches!(
                     cmd.split_whitespace().next(),
-                    Some("mix" | "master" | "send")
+                    Some("mix" | "master" | "send" | "learn")
                 ) =>
                 {
                     if actions.try_send(Action::Mixer(cmd.into())).is_err() {
@@ -82,7 +82,7 @@ impl Controls {
                 {
                     Some(shift) => self.transpose.store(shift, Ordering::Release),
                     _ => eprintln!(
-                        "Use mix, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
+                        "Use mix, learn N [FROM_DB TO_DB], send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
                     ),
                 },
             }
@@ -188,7 +188,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         "VST3 instruments · save FILE.rindra · retry N"
     };
     println!(
-        "{label} · type mix, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
+        "{label} · type mix, learn N [FROM_DB TO_DB], send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
     );
     stream::start(endpoint, player, |_| {
         if controls.failed.load(Ordering::Acquire) {

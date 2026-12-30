@@ -1,5 +1,9 @@
 //! Device discovery and liveness belong to the control thread. Each input
-//! callback owns one producer and never waits for a reader.
+//! callback owns its producers and never waits for a reader.
+#[cfg(feature = "audio")]
+mod controls;
+#[cfg(feature = "audio")]
+pub(crate) use controls::{ControlPort, ControlReader, Learn, Source};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiInputPort};
 use rindra_core::Message;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -35,7 +39,7 @@ pub(crate) struct Writer {
     queue: Producer<Event>,
     lost: Arc<AtomicBool>,
     #[cfg(feature = "audio")]
-    controls: Vec<ControlWriter>,
+    controls: controls::Controls,
 }
 
 pub struct Reader {
@@ -62,31 +66,13 @@ pub(crate) fn pipe() -> (Writer, Reader) {
             queue: tx,
             lost: lost.clone(),
             #[cfg(feature = "audio")]
-            controls: Vec::new(),
+            controls: Default::default(),
         },
         Reader { queue: rx, lost },
     )
 }
 
 impl Writer {
-    // Subscribe once per physical control, before opening the MIDI port.
-    #[cfg(feature = "audio")]
-    pub fn watch_control(&mut self, channel: u8, cc: u8) -> ControlReader {
-        let (tx, rx) = RingBuffer::new(CAPACITY);
-        let overflow = Arc::new(AtomicBool::new(false));
-        self.controls.push(ControlWriter {
-            channel,
-            cc,
-            queue: tx,
-            overflow: overflow.clone(),
-        });
-        ControlReader {
-            queue: rx,
-            overflow,
-            lost: self.lost.clone(),
-        }
-    }
-
     pub(crate) fn capture(&mut self, at: Instant, bytes: &[u8]) {
         if self.lost.load(Ordering::Acquire) {
             return;
@@ -95,16 +81,7 @@ impl Writer {
         if let &[status @ 0xb0..=0xbf, cc @ 0..=119, position @ 0..=127] = bytes
             && cc != 64
         {
-            for control in &mut self.controls {
-                if control.channel == (status & 15) + 1 && control.cc == cc {
-                    if !control.overflow.load(Ordering::Acquire)
-                        && control.queue.push(position).is_err()
-                    {
-                        control.overflow.store(true, Ordering::Release);
-                    }
-                    break;
-                }
-            }
+            self.controls.capture((status & 15) + 1, cc, position);
             return;
         }
         if let Some((channel, message)) = decode(bytes)
@@ -121,43 +98,6 @@ impl Writer {
             // through a path that works even with a completely full queue.
             self.lost.store(true, Ordering::Release);
         }
-    }
-}
-
-// A sweep must never consume the slots needed for a note or pedal release.
-#[cfg(feature = "audio")]
-struct ControlWriter {
-    channel: u8,
-    cc: u8,
-    queue: Producer<u8>,
-    overflow: Arc<AtomicBool>,
-}
-
-#[cfg(feature = "audio")]
-pub(crate) struct ControlReader {
-    queue: Consumer<u8>,
-    overflow: Arc<AtomicBool>,
-    lost: Arc<AtomicBool>,
-}
-
-#[cfg(feature = "audio")]
-impl ControlReader {
-    pub fn lost(&self) -> bool {
-        self.lost.load(Ordering::Acquire)
-    }
-
-    /// A gap could conceal a marker crossing. Discard the incomplete sweep
-    /// before accepting new positions and tell the caller to rearm Pickup.
-    pub fn positions(&mut self) -> Option<impl Iterator<Item = u8> + '_> {
-        if self.lost() {
-            return None;
-        }
-        if self.overflow.load(Ordering::Acquire) {
-            while self.queue.pop().is_ok() {}
-            self.overflow.store(false, Ordering::Release);
-            return None;
-        }
-        Some((0..self.queue.slots()).map(|_| self.queue.pop().unwrap()))
     }
 }
 
@@ -371,8 +311,9 @@ mod tests {
     #[cfg(feature = "audio")]
     fn mapped_cc_traffic_has_independent_capacity_and_never_takes_a_release() {
         let (mut tx, mut rx) = pipe();
-        let mut fast = tx.watch_control(16, 21);
-        let mut other = tx.watch_control(1, 21);
+        let mut port = tx.control_port(0, &Learn::default(), 2);
+        let mut fast = port.watch(16, 21);
+        let mut other = port.watch(1, 21);
         let now = Instant::now();
         tx.capture(now, &[0x9f, 60, 90]);
         tx.capture(now, &[0xbf, 64, 127]);
@@ -404,11 +345,11 @@ mod tests {
             ]
         );
         assert!(fast.positions().is_none());
-        assert!(other.positions().unwrap().eq([10, 127]));
+        assert!(other.positions().unwrap().map(|m| m.position).eq([10, 127]));
         tx.capture(now, &[0xbf, 21, 65]);
-        assert!(fast.positions().unwrap().eq([65]));
+        assert!(fast.positions().unwrap().map(|m| m.position).eq([65]));
         rx.stop();
-        assert!(fast.lost() && other.lost());
+        assert!(port.lost());
     }
 
     #[test]

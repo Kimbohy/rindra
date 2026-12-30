@@ -113,15 +113,16 @@ impl<'a> Options<'a> {
             .position(|s| s.starts_with("--"))
             .unwrap_or(args.len());
         let (ids, mut rest) = args.split_at(split);
-        if ids.is_empty()
+        if !(1..=crate::midi::MAX_INPUTS).contains(&ids.len())
             || ids
                 .iter()
                 .enumerate()
                 .any(|(i, id)| id.is_empty() || ids[..i].contains(id))
         {
-            return Err(
-                "Choose distinct MIDI IDs from rindra inputs before the first option.".into(),
-            );
+            return Err(format!(
+                "Choose 1 to {} distinct MIDI IDs from rindra inputs before the first option.",
+                crate::midi::MAX_INPUTS
+            ));
         }
         let position = |text: &str| {
             text.parse::<usize>()
@@ -130,6 +131,7 @@ impl<'a> Options<'a> {
                 .map(|n| n - 1)
                 .ok_or("Choose a listed MIDI input position starting at 1.")
         };
+        let mut controller = None;
         let mut rack = None;
         let mut roots = vec![];
         let mut frames = None;
@@ -158,6 +160,7 @@ impl<'a> Options<'a> {
                 "--rack" if rack.is_none() && layers.is_empty() => {
                     rack = Some(PathBuf::from(value))
                 }
+                "--controller" if controller.is_none() => controller = Some(position(value)?),
                 "--plugins" => roots.push(PathBuf::from(value)),
                 "--mix" if listen.is_none() => listen = Some(value.as_str()),
                 "--return"
@@ -323,12 +326,24 @@ impl<'a> Options<'a> {
         }
         if !layers.is_empty() {
             let count = Spec::input_count(&layers)?;
-            if ids.len() != count {
+            // A spare controller can be opened before its first CC is known.
+            // Keep it last so a save before confirmation has no input gap.
+            if controller.is_some_and(|index| index != count) {
+                return Err(
+                    "Use --controller N for one extra MIDI input after the rack inputs.".into(),
+                );
+            }
+            if ids.len() != count + usize::from(controller.is_some()) {
                 return Err(format!(
-                    "This rack requires {count} distinct MIDI inputs in order. Assign each with --input, --pedal or --main-fader when creating a rack."
+                    "This rack requires {count} distinct MIDI inputs in order. Use --controller N for an extra input for MIDI Learn."
                 ));
             }
             frames.get_or_insert(128);
+        } else if controller.is_some() {
+            return Err(
+                "Use --controller N with a VST3 rack. All sine inputs already support MIDI Learn."
+                    .into(),
+            );
         }
         for edit in setup {
             mix.configure(edit)?;
@@ -347,7 +362,7 @@ impl<'a> Options<'a> {
             layers.len()
         };
         let routing = mix.resolve(instruments, &pairs)?;
-        let midi_faders = MidiFaders::prepare(&layers, &mix)?;
+        let midi_faders = MidiFaders::prepare(&layers, &mix, instruments)?;
         if capture_pair.is_some() && capture_id.is_none() {
             return Err("Use --return-pair with --return AUDIO_ID.".into());
         }
@@ -595,6 +610,11 @@ mod tests {
             "a --vst3 A.vst3 --rack x",
             "a --frames 0",
             "a b --vst3 A.vst3",
+            "a b --controller 2",
+            "a b --vst3 A.vst3 --controller 1",
+            "a b --vst3 A.vst3 --controller 2 --controller 2",
+            "a b --vst3 A.vst3 --pedal 2 --controller 2",
+            "a b c --vst3 A.vst3 --controller 3",
             "a --vst3 B.vst3 --input 2",
             "a --pedal off",
             "a --pedal-entry next",

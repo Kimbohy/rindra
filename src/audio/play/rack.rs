@@ -241,7 +241,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
         });
     }
     Spec::input_count(&specs)?;
-    MidiFaders::prepare(&specs, &mix)?;
+    MidiFaders::prepare(&specs, &mix, specs.len())?;
     Ok((specs, mix))
 }
 
@@ -719,6 +719,63 @@ mod tests {
                 .to_string()
                 .contains("direct Main send")
         );
+    }
+
+    #[test]
+    fn save_during_learn_omits_the_candidate_and_only_confirmation_adds_the_controller() {
+        use crate::audio::play::{Player, mix::Controller};
+        let dir = tempfile::tempdir().unwrap();
+        let before = dir.path().join("before.rindra");
+        let after = dir.path().join("after.rindra");
+        let args: Vec<_> = "keys surface --controller 2 --vst3 piano --main-fader 1 1 7 -24 0"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let mut options = Options::parse(&args).unwrap();
+        options.layers[0].plugin = fixture().plugin;
+        let old = options.layers[0].main_fader;
+        let (_keys, notes) = crate::midi::pipe();
+        let (mut surface, reader) = crate::midi::pipe();
+        options.midi_faders.connect(1, &mut surface);
+        let mut player = Player::new(
+            48000,
+            vec![notes, reader],
+            Arc::default(),
+            options.routing.bind(2).unwrap(),
+        )
+        .unwrap();
+        let mut mixer = Controller::attach(&mut player);
+        mixer.command(&mut options, "learn 1 0 -30").unwrap();
+        surface.capture(std::time::Instant::now(), &[0xbe, 119, 76]);
+        mixer.poll(&mut options);
+        mixer.command(&mut options, "send 1 main -12").unwrap();
+        let mut writer = Writer::default();
+        writer.start(before.clone(), &options.layers, &options.mix);
+        mixer.command(&mut options, "learn confirm").unwrap();
+        save(&after, &options.layers, &options.mix).unwrap();
+        drop(writer);
+
+        let mut ids = vec!["keys".into(), "--rack".into(), before.display().to_string()];
+        let first = Options::parse(&ids).unwrap();
+        assert_eq!(first.layers[0].main_fader, old);
+        assert_eq!(first.mix, options.mix);
+        ids.extend(["--controller".into(), "2".into()]);
+        ids.insert(1, "surface".into());
+        assert!(Options::parse(&ids).is_ok());
+        ids.truncate(4);
+        ids[3] = after.display().to_string();
+        let second = Options::parse(&ids).unwrap();
+        assert_eq!(
+            second.layers[0].main_fader,
+            MainFader::Pickup {
+                input: 1,
+                channel: 15,
+                cc: 119,
+                from_db: 0.0,
+                to_db: -30.0,
+            }
+        );
+        assert_eq!(second.mix, options.mix);
     }
 
     #[test]

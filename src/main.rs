@@ -38,6 +38,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      On entry · --pedal-entry immediate|next (default immediate, next waits for a fresh press)");
                 println!("      Per layer · --main-fader INPUT CHANNEL CC FROM_DB TO_DB (absolute MIDI with Pickup)");
                 println!("      Channel 1–16 · CC 0–119 except 64 · distinct endpoints −60 to 0 dB · type mix for markers");
+                println!("      With a VST3 rack, --controller N opens one extra input at the end for MIDI Learn.");
+                println!("      MIDI Learn · learn N [FROM_DB TO_DB] for instrument N → Main, then move a fader.");
+                println!("      Use learn confirm to keep other links, learn replace to unlink them, or learn cancel.");
                 println!("      Live · transpose N temporarily shifts layers that follow global transpose.");
             }
             #[cfg(feature = "midi")]
