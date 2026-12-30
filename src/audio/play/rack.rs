@@ -18,7 +18,8 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const APP: i32 = i32::from_be_bytes(*b"RNDR");
-const VERSION: i32 = 7;
+const SINGLE_SCENE: i32 = 7;
+const VERSION: i32 = 8;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -70,7 +71,12 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;")?;
     let tx = db.transaction()?;
     tx.pragma_update(None, "application_id", APP)?;
-    tx.pragma_update(None, "user_version", VERSION)?;
+    let version = if mix.has_scenes() {
+        VERSION
+    } else {
+        SINGLE_SCENE
+    };
+    tx.pragma_update(None, "user_version", version)?;
     tx.execute_batch(
         "CREATE TABLE rack(id INTEGER PRIMARY KEY CHECK(id=1), manifest BLOB NOT NULL, hash BLOB NOT NULL) STRICT;
          CREATE TABLE patches(hash BLOB PRIMARY KEY, data BLOB NOT NULL) STRICT;",
@@ -102,11 +108,12 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
             state,
         });
     }
-    let bytes = serde_json::to_vec(&Manifest {
+    let manifest = Manifest {
         encoding: ENCODING.into(),
         layers,
-        mix: Some(mix.clone()),
-    })?;
+        mix: Some(mix.snapshot()),
+    };
+    let bytes = serde_json::to_vec(&manifest)?;
     if bytes.len() > MAX_MANIFEST {
         return Err("Rack settings exceed 1 MiB.".into());
     }
@@ -119,7 +126,7 @@ pub(super) fn save(path: &Path, specs: &[Spec], mix: &Mix) -> Result<()> {
     // Reopen the closed database before publication. Never replace a file
     // another process created during verification.
     let (restored, saved_mix) = load(tmp.path())?;
-    if &saved_mix != mix
+    if Some(saved_mix) != manifest.mix
         || restored.len() != specs.len()
         || restored.iter().zip(specs).any(|(a, b)| {
             a.input != b.input
@@ -173,6 +180,9 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
         (2..=VERSION, Some(mix)) if rack.layers.iter().all(|layer| layer.gain_db.is_none()) => mix,
         _ => return Err("Rack mixer does not match the schema version.".into()),
     };
+    if mix.has_scenes() != (version >= 8) {
+        return Err("Scene list does not match the rack schema.".into());
+    }
     mix.resolve(rack.layers.len(), &[])?;
     let mut specs = vec![];
     let mut states = std::collections::HashMap::<_, Arc<[u8]>>::new();
@@ -465,6 +475,98 @@ mod tests {
     }
 
     #[test]
+    fn save_from_second_scene_remembers_both_mixes_and_opens_the_first() {
+        use crate::audio::play::{Player, mix::Controller};
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scenes.rindra");
+        let args: Vec<_> = "keys upper --vst3 piano --vst3 pad --input 2 --scene 1,2 --scene 2"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let mut options = Options::parse(&args).unwrap();
+        for layer in &mut options.layers {
+            layer.plugin = fixture().plugin;
+        }
+        let (_writers, readers): (Vec<_>, Vec<_>) = (0..2).map(|_| crate::midi::pipe()).unzip();
+        let mut player = Player::new(
+            48000,
+            readers,
+            Arc::default(),
+            options.routing.bind(2).unwrap(),
+        )
+        .unwrap();
+        let mut mixer = Controller::attach(&mut player);
+        mixer.command(&mut options, "send 2 main -12").unwrap();
+        mixer.command(&mut options, "scene 2").unwrap();
+        player.block(std::time::Instant::now(), 8).unwrap();
+        mixer.poll(&mut options);
+        mixer.command(&mut options, "send 2 main -6").unwrap();
+        mixer.command(&mut options, "send 2 main mute").unwrap();
+        mixer.command(&mut options, "master monitor -3").unwrap();
+        let mut writer = Writer::default();
+        writer.start(path.clone(), &options.layers, &options.mix);
+        mixer.command(&mut options, "send 2 main -1").unwrap();
+        drop(writer);
+        let mut open = vec![
+            "keys".into(),
+            "upper".into(),
+            "--rack".into(),
+            path.display().to_string(),
+        ];
+        let saved = Options::parse(&open).unwrap();
+        assert_eq!(saved.routing.scene_masks, [3, 2]);
+        let mix = serde_json::to_value(&saved.mix).unwrap();
+        assert!(mix.get("current").is_none());
+        assert_eq!(mix["buses"][1]["master"]["db"], -3.0);
+        let first = json!({"db":-12.0,"muted":false});
+        assert_eq!(mix["sends"][2]["level"], first);
+        assert_eq!(mix["scenes"][0][1]["main"], first);
+        assert_eq!(mix["scenes"][1][0]["main"], json!({"db":-6.0,"muted":true}));
+        open.extend(["--send", "2", "main", "unmute"].map(String::from));
+        let unmuted = serde_json::to_value(Options::parse(&open).unwrap().mix).unwrap();
+        assert_eq!(unmuted["scenes"][0][1]["main"], first);
+        assert_eq!(
+            unmuted["scenes"][1][0]["main"],
+            json!({"db":-6.0,"muted":false})
+        );
+        open.extend(["--send", "2", "main", "off"].map(String::from));
+        let indirect = serde_json::to_value(Options::parse(&open).unwrap().mix).unwrap();
+        assert!(indirect["scenes"][0][1]["main"].is_null());
+        assert!(indirect["scenes"][1][0]["main"].is_null());
+    }
+
+    #[test]
+    fn reject_invalid_scene_membership_levels_and_versions_even_with_valid_checksums() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scenes.rindra");
+        let mut mix = Mix::stereo([-18.0]);
+        mix.define_scenes(&["1", "1"], 1).unwrap();
+        save(&path, &[fixture()], &mix).unwrap();
+        rewrite(&path, SINGLE_SCENE, |_| {});
+        assert!(load(&path).is_err());
+        let part = json!({"instrument":0,"main":{"db":-18.0,"muted":false}});
+        for bad in [
+            json!([]),
+            json!([[part], []]),
+            json!([[part], [part, part]]),
+            json!([[part], [{"instrument":1,"main":part["main"]}]]),
+            json!([[part], [{"instrument":0,"main":null}]]),
+            json!([[part], [{"instrument":0,"main":{"db":4.0,"muted":false}}]]),
+            json!([[{"instrument":0,"main":{"db":-12.0,"muted":false}}]]),
+        ] {
+            rewrite(&path, VERSION, |manifest| manifest["mix"]["scenes"] = bad);
+            assert!(load(&path).is_err());
+        }
+        rewrite(&path, VERSION, |manifest| {
+            manifest["mix"]["scenes"] = json!([[part]]);
+            manifest["mix"]["current"] = json!(1);
+        });
+        assert!(load(&path).is_err());
+    }
+
+    #[test]
     fn schema_one_opens_with_original_levels_and_upgrades_only_a_new_copy() {
         let dir = tempfile::tempdir().unwrap();
         let old = dir.path().join("legacy.rindra");
@@ -525,7 +627,7 @@ mod tests {
                 .unwrap()
                 .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
                 .unwrap(),
-            VERSION
+            SINGLE_SCENE
         );
         rewrite(&old, 1, |manifest| {
             manifest["layers"][0]["gain_db"] = 1.into()
@@ -541,7 +643,7 @@ mod tests {
         mix.configure(super::super::mix::Setup::Master("monitor", "mute"))
             .unwrap();
         save(&path, &[fixture()], &mix).unwrap();
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, SINGLE_SCENE, |manifest| {
             manifest["layers"][0]
                 .as_object_mut()
                 .unwrap()
@@ -596,7 +698,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("transpose.rindra");
         save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, SINGLE_SCENE, |manifest| {
             manifest["layers"][0]
                 .as_object_mut()
                 .unwrap()
@@ -628,7 +730,7 @@ mod tests {
         let path = dir.path().join("response.rindra");
         let copy = dir.path().join("copy.rindra");
         save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, SINGLE_SCENE, |manifest| {
             manifest["layers"][0]
                 .as_object_mut()
                 .unwrap()
@@ -658,7 +760,7 @@ mod tests {
         let mut layer = fixture();
         layer.sustain.entry = Entry::Next;
         save(&path, &[layer], &Mix::stereo([-9.5])).unwrap();
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, SINGLE_SCENE, |manifest| {
             manifest["layers"][0]
                 .as_object_mut()
                 .unwrap()
@@ -701,14 +803,14 @@ mod tests {
             ("to_db", json!(-70)),
             ("position", json!(65)),
         ] {
-            rewrite(&path, VERSION, |manifest| {
+            rewrite(&path, SINGLE_SCENE, |manifest| {
                 let mapping = &mut manifest["layers"][0]["main_fader"];
                 *mapping = valid.clone();
                 mapping["pickup"][key] = value.clone();
             });
             assert!(load(&path).is_err(), "{key} = {value}");
         }
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, SINGLE_SCENE, |manifest| {
             manifest["layers"][0]["main_fader"] = valid;
             manifest["mix"]["sends"].as_array_mut().unwrap().remove(0);
         });
@@ -874,7 +976,7 @@ mod tests {
             json!({"source": {"input": usize::MAX}, "entry": "next"}),
             json!({"source": "own", "entry": "immediate", "down": true}),
         ] {
-            rewrite(&path, VERSION, |manifest| {
+            rewrite(&path, SINGLE_SCENE, |manifest| {
                 manifest["layers"][0]["sustain"] = bad.clone();
             });
             assert!(load(&path).is_err(), "{bad}");
@@ -897,7 +999,7 @@ mod tests {
             json!({"curve": {"fixed": 128}}),
             json!({"curve": {"fixed": 96}, "ramp_end": 64}),
         ] {
-            rewrite(&path, VERSION, |manifest| {
+            rewrite(&path, SINGLE_SCENE, |manifest| {
                 manifest["layers"][0]["response"] = bad.clone();
             });
             assert!(load(&path).is_err(), "{bad}");
@@ -913,12 +1015,12 @@ mod tests {
         save(&path, &[fixture(), second], &Mix::stereo([-20.0; 2])).unwrap();
         assert_eq!(load(&path).unwrap().0[1].transpose, Transpose::Custom(0));
         for setting in ["49", "-49", "follow", "3.5", ""] {
-            rewrite(&path, VERSION, |manifest| {
+            rewrite(&path, SINGLE_SCENE, |manifest| {
                 manifest["layers"][1]["transpose"] = setting.into();
             });
             assert!(load(&path).is_err(), "{setting}");
         }
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, SINGLE_SCENE, |manifest| {
             manifest["layers"][1]
                 .as_object_mut()
                 .unwrap()
@@ -932,7 +1034,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("unsafe.rindra");
         save(&path, &[fixture()], &Mix::stereo([-20.0])).unwrap();
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, SINGLE_SCENE, |manifest| {
             manifest["mix"]["sends"][0]["from"] = "return".into();
             manifest["mix"]["sends"][0]["level"]["muted"] = true.into();
         });
@@ -943,7 +1045,7 @@ mod tests {
                 .to_string()
                 .contains("console return")
         );
-        rewrite(&path, VERSION, |manifest| {
+        rewrite(&path, SINGLE_SCENE, |manifest| {
             manifest.as_object_mut().unwrap().remove("mix");
         });
         assert!(load(&path).is_err());

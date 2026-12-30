@@ -224,7 +224,7 @@ impl MidiFaders {
                 }
                 control.position = Some(position);
                 for target in &mut control.targets {
-                    if hold {
+                    if hold || routing.scene_masks[mix.current] & (1 << target.instrument) == 0 {
                         target.reset(mix, control.position);
                     } else if let Some(pickup) = &mut target.pickup {
                         target.pending = Some(pickup.update(position));

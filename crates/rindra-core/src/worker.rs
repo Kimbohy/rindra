@@ -70,6 +70,11 @@ impl Worker {
 }
 
 impl Engine {
+    /// Scene readiness is independent of the last interval's ticket.
+    pub fn is_enabled(&self, instrument: usize) -> bool {
+        self.workers.get(instrument).is_some_and(|w| w.enabled)
+    }
+
     /// This value remains observable even with a full queue and a muted worker.
     pub fn generation(&self, instrument: usize) -> Option<u64> {
         self.workers.get(instrument).map(|w| w.generation)

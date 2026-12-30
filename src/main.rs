@@ -25,6 +25,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      Setup · --bus group|monitor|output NAME  --send SOURCE BUS DB|mute|unmute|off");
                 println!("      Optional console · --return AUDIO_ID [--return-pair N] --send return monitor DB");
                 println!("      Assign that monitor to an output. Use retry return after input loss.");
+                println!("      Repeat --scene N[,N...] to select instruments, e.g. --scene 1,3 --scene 2,3.");
+                println!("      Live · scenes lists selections. Use scene N to switch on the next block.");
                 println!("      Live · mix  send SOURCE BUS DB|mute|unmute  master BUS DB|mute|unmute");
                 println!("      Set initial masters with --master BUS DB|mute|unmute.");
                 println!("      Save a new rack during playback with save FILE.rindra.");

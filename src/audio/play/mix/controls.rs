@@ -1,6 +1,6 @@
 //! Resolve console edits on the control thread. The callback receives only
 //! fixed-size fader values, never a graph, string or hardware assignment.
-use super::{Change, Kind, Level, Mix, NamedBus, Routing, Send};
+use super::{Change, Kind, Level, Mix, NamedBus, Routing, Send, scenes};
 use crate::audio::play::{Player, options::Options};
 use rindra_core::Engine;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -75,6 +75,14 @@ impl Mix {
                         level: Level::default().edited(value)?,
                     });
                 }
+                if to == "main" && self.has_scenes() {
+                    let level = self
+                        .sends
+                        .iter()
+                        .find(|s| s.from == from && s.to == to)
+                        .map(|s| s.level);
+                    self.configure_scenes(from, value, level);
+                }
             }
         }
         Ok(())
@@ -118,25 +126,51 @@ impl Mix {
     }
 }
 
-pub(in crate::audio::play) struct Controller(Producer<Change>);
-pub(in crate::audio::play) struct Port(Consumer<Change>);
+pub(in crate::audio::play) struct Controller {
+    edits: Producer<Change>,
+    scenes: scenes::Switches,
+}
+pub(in crate::audio::play) struct Port {
+    edits: Consumer<Change>,
+    scenes: scenes::Port,
+}
 
 impl Controller {
     pub fn attach(player: &mut Player) -> Self {
         let (tx, rx) = RingBuffer::new(32);
-        player.faders = Some(Port(rx));
-        Self(tx)
+        let (scenes, port) = scenes::Switches::new();
+        player.faders = Some(Port {
+            edits: rx,
+            scenes: port,
+        });
+        Self { edits: tx, scenes }
+    }
+
+    pub fn switching(&self) -> bool {
+        self.scenes.pending
     }
 
     pub fn poll(&mut self, options: &mut Options<'_>) {
-        options
-            .midi_faders
-            .poll(&mut options.mix, &mut options.routing, &mut self.0);
+        self.scenes.poll(options);
+        if !self.switching() {
+            options
+                .midi_faders
+                .poll(&mut options.mix, &mut options.routing, &mut self.edits);
+        }
     }
 
     pub fn command(&mut self, options: &mut Options<'_>, line: &str) -> Result<(), &'static str> {
+        if self.switching() {
+            return Err("Scene change pending.");
+        }
         let parts: Vec<_> = line.split_whitespace().take(5).collect();
         let (from, to, value) = match parts.as_slice() {
+            ["scenes"] => {
+                options.mix.show_scenes(&options.routing);
+                return Ok(());
+            }
+            ["scene", number] => return self.scenes.request(options, number),
+            ["scene" | "scenes", ..] => return Err("Use scenes or scene N."),
             ["learn", args @ ..] => {
                 return options
                     .midi_faders
@@ -164,7 +198,7 @@ impl Controller {
             ..*change
         };
         // A following save sees exactly the edits accepted by the queue.
-        self.0
+        self.edits
             .push(update)
             .map_err(|_| "Mixer busy. Change skipped, try again.")?;
         *change = update;
@@ -182,14 +216,25 @@ impl Controller {
 }
 
 impl Port {
-    pub fn apply(&mut self, engine: &mut Engine) -> Result<(), &'static str> {
+    pub fn finish(
+        &mut self,
+        recall: scenes::Recall,
+        ready: u16,
+        engine: &mut Engine,
+    ) -> Result<(), &'static str> {
+        self.scenes.finish(recall, ready, engine)
+    }
+
+    pub fn apply(&mut self, engine: &mut Engine) -> Result<Option<scenes::Recall>, &'static str> {
+        // Read the switch first. All earlier edits must apply before recall.
+        let recall = self.scenes.take();
         // Snapshot the work budget even if new edits arrive during this block.
-        for _ in 0..self.0.slots() {
-            let change = self.0.pop().map_err(|_| "Missing mixer edit.")?;
+        for _ in 0..self.edits.slots() {
+            let change = self.edits.pop().map_err(|_| "Missing mixer edit.")?;
             if !change.apply(engine) {
                 return Err("Invalid mixer edit.");
             }
         }
-        Ok(())
+        Ok(recall)
     }
 }

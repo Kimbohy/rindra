@@ -1,11 +1,13 @@
 //! Portable logical routes. Only the controller owns names and decibel values.
 mod controls;
 mod faders;
+mod scenes;
 
 use crate::audio::stream::Pair;
 pub(super) use controls::{Controller, Port, Setup};
 pub(super) use faders::{MainFader, MidiFaders};
 use rindra_core::{Bus, BusKind, Engine, MixPlan, MixSource};
+pub(super) use scenes::Recall;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -14,6 +16,10 @@ use std::collections::BTreeMap;
 pub(super) struct Mix {
     buses: Vec<NamedBus>,
     sends: Vec<Send>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scenes: Vec<Vec<scenes::Part>>,
+    #[serde(skip)]
+    current: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,6 +64,7 @@ impl Level {
 
 pub(super) struct Routing {
     plan: MixPlan,
+    pub scene_masks: Vec<u16>,
     pub outputs: Vec<Assignment>,
     changes: Vec<Change>,
 }
@@ -143,7 +150,12 @@ impl Mix {
                 });
             }
         }
-        Self { buses, sends }
+        Self {
+            buses,
+            sends,
+            scenes: Vec::new(),
+            current: 0,
+        }
     }
 
     /// Pair assignments are local and deliberately absent from the rack.
@@ -233,6 +245,7 @@ impl Mix {
         plan.validate(instruments)?;
         Ok(Routing {
             plan,
+            scene_masks: self.scene_masks(instruments)?,
             outputs,
             changes,
         })

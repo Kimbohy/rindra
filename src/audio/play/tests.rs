@@ -1,5 +1,6 @@
 mod faders;
 mod learn;
+mod scenes;
 
 use super::*;
 use rindra_core::Message;

@@ -34,6 +34,7 @@ struct Controls {
 
 enum Action {
     Mixer(String),
+    Transpose(i8),
     Save(PathBuf),
     Retry(usize),
     RetryReturn,
@@ -48,7 +49,7 @@ impl Controls {
                 "panic" | "p" => self.panic.store(true, Ordering::Release),
                 cmd if matches!(
                     cmd.split_whitespace().next(),
-                    Some("mix" | "master" | "send" | "learn")
+                    Some("mix" | "master" | "send" | "learn" | "scene" | "scenes")
                 ) =>
                 {
                     if actions.try_send(Action::Mixer(cmd.into())).is_err() {
@@ -80,9 +81,13 @@ impl Controls {
                     .strip_prefix("transpose ")
                     .and_then(|s| options::semitones(s.trim()))
                 {
-                    Some(shift) => self.transpose.store(shift, Ordering::Release),
+                    Some(shift) => {
+                        if actions.try_send(Action::Transpose(shift)).is_err() {
+                            eprintln!("Busy. Transpose skipped, try again.");
+                        }
+                    }
                     _ => eprintln!(
-                        "Use mix, learn N [FROM_DB TO_DB], send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
+                        "Use scenes, scene N, mix, learn N [FROM_DB TO_DB], send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
                     ),
                 },
             }
@@ -98,6 +103,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         .routing
         .bind(usize::from(endpoint.config.channels))?;
     options.mix.show(&options.routing);
+    options.mix.show_scenes(&options.routing);
     let rate = endpoint.config.sample_rate;
     let mut processes = Vec::new();
     let mut layers = Vec::new();
@@ -161,6 +167,9 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
             playback,
         )?
     };
+    if player.ready_mask() & player.opening_mask == 0 {
+        eprintln!("Scene 1 unavailable · choose another scene or retry an instrument.");
+    }
     let mut capture = options
         .capture
         .take()
@@ -188,7 +197,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         "VST3 instruments · save FILE.rindra · retry N"
     };
     println!(
-        "{label} · type mix, learn N [FROM_DB TO_DB], send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
+        "{label} · type scenes, scene N, mix, learn N [FROM_DB TO_DB], send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
     );
     stream::start(endpoint, player, |_| {
         if controls.failed.load(Ordering::Acquire) {
@@ -201,8 +210,11 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         }
         recovery.poll(&mut options, &mut processes);
         let quit = controls.quit.load(Ordering::Acquire);
-        while let Ok(action) = commands.try_recv() {
+        while !faders.switching()
+            && let Ok(action) = commands.try_recv()
+        {
             match action {
+                Action::Transpose(shift) => controls.transpose.store(shift, Ordering::Release),
                 Action::RetryReturn => match &mut capture {
                     Some(session) => session.retry(),
                     None => eprintln!("Capture is off. Choose --return AUDIO_ID at startup."),
@@ -223,7 +235,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                 Action::Save(path) => writer.start(path, &options.layers, &options.mix),
             }
         }
-        Ok(quit)
+        Ok(quit && !faders.switching())
     })
 }
 
@@ -283,6 +295,7 @@ struct Player {
     rate: u32,
     controls: Arc<Controls>,
     engine: Engine,
+    opening_mask: u16,
     keyboards: Vec<Keyboard>,
     max_frames: usize,
     instruments: Vec<Instrument>,
@@ -340,12 +353,18 @@ impl Player {
                 layers.push(layer);
             }
         }
-        let mut engine = Engine::new(
-            count,
-            instruments.len(),
-            vec![Scene { layers }],
-            Limits::default(),
-        )?;
+        let scene_masks = &playback.routing.scene_masks;
+        let scenes = scene_masks
+            .iter()
+            .map(|mask| Scene {
+                layers: layers
+                    .iter()
+                    .filter(|layer| mask & (1 << layer.instrument) != 0)
+                    .cloned()
+                    .collect(),
+            })
+            .collect();
+        let mut engine = Engine::new(count, instruments.len(), scenes, Limits::default())?;
         playback.routing.prepare(&mut engine, max_frames)?;
         let feeds = playback
             .routing
@@ -371,8 +390,9 @@ impl Player {
             rate,
             controls,
             engine,
+            opening_mask: scene_masks[0],
             instruments,
-            events: Vec::with_capacity(1 + count * (midi::CAPACITY + 1)),
+            events: Vec::with_capacity(2 + count * (midi::CAPACITY + 1)),
             channels: playback.channels,
             feeds,
             discard_through: None,
@@ -382,7 +402,29 @@ impl Player {
         })
     }
 
-    fn collect(&mut self, now: Instant, frames: usize) {
+    // Check worker and keyboard health at the boundary, including a failure
+    // since the last render. Retire each unavailable destination only once.
+    fn ready_mask(&mut self) -> u16 {
+        let mut mask = 0;
+        for (index, instrument) in self.instruments.iter().enumerate() {
+            if !self.engine.is_enabled(index) {
+                continue;
+            }
+            let keyboard = &self.keyboards[instrument.input];
+            let ready = match &instrument.sound {
+                Sound::Sine(_) => true,
+                Sound::Plugin(remote) => remote.as_ref().is_some_and(|r| r.active()),
+            };
+            if ready && !keyboard.reader.lost() && self.engine.is_connected(keyboard.connection) {
+                mask |= 1 << index;
+            } else {
+                self.engine.stop(index);
+            }
+        }
+        mask
+    }
+
+    fn collect(&mut self, now: Instant, frames: usize, scene: Option<&mix::Recall>) -> u16 {
         let start = self.engine.sample();
         self.events.clear();
         if self.controls.panic.swap(false, Ordering::AcqRel) {
@@ -391,6 +433,24 @@ impl Player {
             for instrument in &mut self.instruments {
                 if let Sound::Sine(synth) = &mut instrument.sound {
                     synth.reset();
+                }
+            }
+        }
+        let mut ready = 0;
+        if scene.is_some() || self.engine.scene().is_none() {
+            ready = self.ready_mask();
+            // Keep the core's initial selection if the very first callback
+            // gets a request for a scene with no playable instruments.
+            let request = scene.filter(|r| ready & r.mask != 0 || self.engine.scene().is_some());
+            let opening =
+                start != 0 && self.engine.scene().is_none() && ready & self.opening_mask != 0;
+            if let Some(index) = request.map(|r| r.index).or(opening.then_some(0)) {
+                self.events.push(Timed {
+                    sample: start,
+                    command: Command::Scene(index),
+                });
+                if request.is_some_and(|r| ready & r.mask != 0) {
+                    self.controls.transpose.store(0, Ordering::Release);
                 }
             }
         }
@@ -440,15 +500,23 @@ impl Player {
                 command: input.connection.midi(event.channel, event.message),
             });
         }
+        ready
     }
 
     fn block(&mut self, now: Instant, frames: usize) -> Result<(), &'static str> {
         let start = self.engine.sample();
-        if let Some(faders) = &mut self.faders {
-            faders.apply(&mut self.engine)?;
-        }
-        self.collect(now, frames);
+        let recall = match &mut self.faders {
+            Some(faders) => faders.apply(&mut self.engine)?,
+            None => None,
+        };
+        let ready = self.collect(now, frames, recall.as_ref());
         self.engine.process(frames as u32, &self.events)?;
+        if let Some(recall) = recall {
+            self.faders
+                .as_mut()
+                .unwrap()
+                .finish(recall, ready, &mut self.engine)?;
+        }
         // An input may supply only a pedal, with no instrument of its own.
         for keyboard in &self.keyboards {
             if !self.engine.is_connected(keyboard.connection) {

@@ -142,6 +142,7 @@ impl<'a> Options<'a> {
         let mut capture_pair = None;
         let mut pairs = Vec::new();
         let mut setup = Vec::new();
+        let mut scenes = Vec::new();
         while let Some((flag, tail)) = rest.split_first() {
             let Some((value, tail)) = tail.split_first() else {
                 return Err(format!("Missing value for {flag}"));
@@ -161,6 +162,7 @@ impl<'a> Options<'a> {
                     rack = Some(PathBuf::from(value))
                 }
                 "--controller" if controller.is_none() => controller = Some(position(value)?),
+                "--scene" => scenes.push(value.as_str()),
                 "--plugins" => roots.push(PathBuf::from(value)),
                 "--mix" if listen.is_none() => listen = Some(value.as_str()),
                 "--return"
@@ -361,6 +363,7 @@ impl<'a> Options<'a> {
         } else {
             layers.len()
         };
+        mix.define_scenes(&scenes, instruments)?;
         let routing = mix.resolve(instruments, &pairs)?;
         let midi_faders = MidiFaders::prepare(&layers, &mix, instruments)?;
         if capture_pair.is_some() && capture_id.is_none() {
@@ -616,6 +619,12 @@ mod tests {
             "a b --vst3 A.vst3 --pedal 2 --controller 2",
             "a b c --vst3 A.vst3 --controller 3",
             "a --vst3 B.vst3 --input 2",
+            "a --scene",
+            "a --scene 0",
+            "a --scene 2",
+            "a --scene 1,1",
+            "a --scene 1 --scene 1,",
+            "a --vst3 B.vst3 --scene 1,2",
             "a --pedal off",
             "a --pedal-entry next",
             "a --vst3 B.vst3 --pedal 0",

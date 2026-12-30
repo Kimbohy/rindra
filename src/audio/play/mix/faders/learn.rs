@@ -124,6 +124,18 @@ impl MidiFaders {
         }
     }
 
+    pub(in crate::audio::play::mix) fn scene_changed(&mut self, mix: &Mix) {
+        if self.draft.is_some() {
+            self.finish(mix);
+            println!("MIDI Learn cancelled on scene change.");
+        } else {
+            self.learn.new_scene();
+        }
+        for control in self.controls.values_mut() {
+            control.rearm(mix, control.position);
+        }
+    }
+
     fn finish(&mut self, mix: &Mix) -> Target {
         if let Some((source, position)) = self.learn.finish()
             && let Some(control) = self.controls.get_mut(&source)

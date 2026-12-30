@@ -30,6 +30,11 @@ impl std::fmt::Display for Source {
 pub(crate) struct Learn(Arc<AtomicU64>);
 
 impl Learn {
+    // Keep live mode (even generation) while retiring pre-switch sweeps.
+    pub fn new_scene(&self) {
+        self.0.fetch_add(2 << 32, Ordering::AcqRel);
+    }
+
     pub fn arm(&self) {
         self.0.fetch_add(1 << 32, Ordering::AcqRel);
     }
