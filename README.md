@@ -59,7 +59,7 @@ Each `--vst3` starts a new layer with its own settings. Up to 16 instances can b
 
 | Layer option | Meaning | Default |
 |---|---|---|
-| `--input N` | Select a note input by position in the command, starting at 1. Use every listed input for notes, sustain or a fader. | 1 |
+| `--input N` | Select a note input by position in the command, starting at 1. Inputs can also supply sustain or a fader. You can reserve the last input for [MIDI Learn](#learn-a-main-fader). | 1 |
 | `--pedal SOURCE` | Follow the layer's `own` input, select input N or choose `off` to ignore sustain | `own` |
 | `--pedal-entry MODE` | On retry, follow a held pedal (`immediate`) or wait for a new press (`next`) | `immediate` |
 | `--class ID` | Select the exact audio class from `scan`. | Required for multi-class bundles |
@@ -161,7 +161,7 @@ Mixer setup options apply in order after Rindra creates or loads the rack.
 
 ### Control Main with a MIDI fader
 
-Use one physical control to adjust two instruments in opposite directions. Here both layers get notes from input 1. A separate controller on input 2 sends CC 21 on channel 1.
+You can [learn a control during playback](#learn-a-main-fader) or specify a known assignment at launch. This example adjusts two instruments in opposite directions. Here both layers get notes from input 1. A separate controller on input 2 sends CC 21 on channel 1.
 
 ```sh
 ./target/release/rindra play 'OUTPUT_ID' 'KEYS_ID' 'CONTROLLER_ID' \
@@ -175,6 +175,29 @@ Type `mix` to see the physical position and each layer's **Pickup** marker. Star
 - The last two numbers set the levels at positions 0 and 127. Choose different values between −60 and 0 dB. Each layer can have one assignment and needs a direct send to Main.
 - A command such as `send 1 main -12` updates that layer's marker. A level outside the assigned range stays put until you set it back inside the range. Muting keeps the fader active so you can adjust a level before unmuting.
 - Saving keeps the assignments and accepted levels. Reopening starts with unknown physical positions. Check the [recorded example](design/live-vst3.md#main-fader-pickup) for the measured effect.
+
+### Learn a Main fader
+
+While playing, type **`learn 1`** and press Enter. Move an absolute MIDI knob or fader. Rindra shows the first eligible input, channel and CC number, the position, any linked instruments and the proposed range for instrument 1. Check the preview before choosing an action.
+
+| Command | Effect |
+|---|---|
+| `learn confirm` | Assign the control to this instrument and **keep** its other linked instruments. |
+| `learn replace` | Assign it to this instrument and **unlink** every other instrument from this control. |
+| `learn cancel` | Leave all assignments in place. Use this if you moved the wrong control. |
+
+Learn requires a direct send to Main. Each instrument can have one assignment, so either confirmation command replaces its previous control. To link a second instrument in reverse, type `learn 2 0 -24`, move the same fader and type `learn confirm`. The two numbers set dB at positions 0 and 127. Omitting them keeps that instrument's range or starts a new assignment at −24 to 0 dB.
+
+During Learn, physical faders leave mixer levels unchanged. Notes, sustain and console edits still work. Type `mix` to review the current position and links. Moving a different control leaves the first selection in place. Losing the selected input cancels Learn. Once Learn ends, moved controls use Pickup at the current levels. Use CC 0–119 except sustain (64). Set the hardware to absolute mode first.
+
+Every open input can supply a fader. For a separate controller with no assignments yet, list it last and give its position with `--controller N` when creating or reopening a VST3 rack.
+
+```sh
+./target/release/rindra play 'OUTPUT_ID' 'KEYS_ID' 'CONTROLLER_ID' \
+  --controller 2 --vst3 '/path/to/Piano.vst3' --vst3 '/path/to/Strings.vst3'
+```
+
+Save at any point. Only confirmed assignments and accepted levels enter the rack. Once the extra input has a saved assignment, reopen with both IDs in order and omit `--controller 2`. A change that would leave a gap in the saved input order is rejected. Sine instruments support Learn for the current session.
 
 ### Assign stereo output pairs
 
@@ -214,7 +237,7 @@ If the input goes offline, instruments keep playing. Check the connection and ty
 
 While playing VST3 instruments, type **save Sunday Session.rindra** and press Enter. Use the path as written, without shell quotes. Wait for **Saved rack**. Each save creates a new file. Choose a different name to keep another version.
 
-To reopen it, provide the local output and the same number of MIDI inputs in the original order. Use the usual plugin folders or specify one or more trusted locations by repeating the search option.
+To reopen it, provide the local output and all inputs used by the saved notes, pedals and faders in their original order. Use the usual plugin folders or specify one or more trusted locations by repeating the search option.
 
 ```sh
 ./target/release/rindra play 'OUTPUT_ID' 'INPUT_ID' --rack 'Sunday Session.rindra'
@@ -236,6 +259,7 @@ Type a command and press Enter. Live changes to existing sends and masters ramp 
 | Command | Result |
 |---|---|
 | `mix` | List output pairs, bus masters, sends, mute states, MIDI positions, Pickup markers and console status. An open return shows its source, rate, buffer resets and input xruns. |
+| `learn N [FROM_DB TO_DB]` | [Learn a MIDI fader](#learn-a-main-fader) for instrument N on Main. Review the result, then use `learn confirm`, `learn replace` or `learn cancel`. |
 | `retry return` | Reopen the console input chosen at launch after an input failure. |
 | `send 2 monitor -24` | Set instrument 2's Monitor send to −24 dB. A group name can replace the instrument number. |
 | `master main mute` | Silence Main. Use `master main unmute` to restore it. Both `send` and `master` accept a level, `mute` or `unmute`. |

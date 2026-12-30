@@ -27,7 +27,7 @@ RINDRA_TEST_VST3_RATE=44100 ./scripts/check-pipewire.sh --vst3
 
 The first [worker test](../crates/rindra-worker/tests/live.rs) also passed with Kars 1.1.0. It varies block lengths, sends notes, CC64 and releases, resets the generation, verifies silence and plays a fresh note. Both DPF plugins logged an assertion for controller number 130 during mapping discovery. The adapter queries this number for program changes. Neither worker exited during these tests. The checks do not establish that the instruments respond musically to sustain.
 
-The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry) and [MIDI faders](#main-fader-pickup). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
+The [live test](../src/audio/play/performance.rs) runs the actual CLI and two ALSA sources on the [private PipeWire setup](../scripts/check-pipewire.sh). It plays a key below the first layer’s range and a soft attack outside its velocity range, then holds C4 above that threshold. The other keyboard triggers two layers from physical C5 at the shared split point. Each layer has its own [transpose mode](#per-layer-transpose-and-tuning) and [velocity response](#saved-velocity-response). The two inputs also exercise [shared sustain](#shared-sustain-after-retry), [MIDI faders](#main-fader-pickup) and [MIDI Learn](#learning-a-main-fader). The test verifies child ownership before suspending worker 2 and killing worker 3. Only temporary test workers receive signals. The [recording check](../scripts/check-live.py) compares output levels as the voices leave, looks for gaps of at least 128 frames during the hold, and checks silence after Panic and sound from a fresh physical E4.
 
 ## Original recorded results
 
@@ -177,3 +177,21 @@ A sweep on input 1 left this assignment alone. Input 2 started at 106. Moving to
 All four private PipeWire runs passed. These runs predated the [48 kHz tuning fix](#nekobi-sample-rate-setup). The [four-channel simulation](../src/audio/play/tests/faders.rs) separately checks every Monitor sample while linked targets pick up at different positions on Main. These tests use virtual MIDI. Physical fader travel and response time remain unmeasured.
 
 After the endpoint correction in `bc12895`, the 44.1 kHz / 128-frame and 48 kHz / 256-frame checks passed again. [Core tests](../crates/rindra-core/tests/controls.rs) cover two additional cases. Reaching a fractional dB endpoint keeps its exact value for recall. If the first movement across a marker lands at the very end of travel, returning to that point keeps the contact level until the opposite end is reached.
+
+## Learning a Main fader
+
+On 30 December 2026 the [performance test](../src/audio/play/performance.rs) at `234f9fb` used [MIDI Learn](../README.md#learn-a-main-fader) to assign input 2, channel 1, CC 21 to layer 1. It checked the existing assignment shown when learning the same control for layer 3. It saved during that preview. Only layer 1 had a mapping on reopen.
+
+After the [Pickup sequence](#main-fader-pickup), layer 1 was at −18 dB with the controller at 110. During Learn for layer 3 the test sent 64, 0 and 127 on the same control. This sweep would normally bring layer 1 to −6 dB. The test repeated the same E4 during review, after cancelling and moving to 100, then after reaching 64 and lowering the fader to 0. The [recording check](../scripts/check-live.py) compares each attack with the original −18 dB reference and allows a 5% deviation.
+
+| Rate (Hz) | Frames | During preview | After cancel | After Pickup | Late callbacks on survivor / replacement |
+|---:|---:|---:|---:|---:|---:|
+| Expected | | 1.0000 | 1.0000 | 0.2512 | |
+| 44,100 | 128 | 1.0036 | 1.0041 | 0.2524 | 0 / 0 |
+| 44,100 | 256 | 1.0038 | 1.0048 | 0.2524 | 0 / 0 |
+| 48,000 | 128 | 1.0017 | 1.0024 | 0.2518 | 1 / 1 |
+| 48,000 | 256 | 1.0030 | 1.0041 | 0.2524 | 0 / 0 |
+
+All four Debian recordings passed with zero reported output xruns. The longest near-silent stretch during the held C4 was two frames. These measurements use virtual ALSA inputs, private PipeWire outputs and Nekobi 1.1.0. Physical fader response remains unmeasured.
+
+After the cancellation fix in `b50fe04`, the same checks passed at 48 kHz with 128 frames and at 44.1 kHz with 256 frames. The [regression test](../src/audio/play/tests/learn.rs) exercises an earlier cancellation than the recorded sequence. A queued 0 followed by a captured 127 and immediate cancellation used to move Main from −18 to −19.2 dB on the way down to 80. The player now holds −18 dB until the fader reaches its marker at 32.

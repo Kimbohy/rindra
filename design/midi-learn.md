@@ -6,13 +6,23 @@
 
 ## Implemented in the player
 
-The [single-scene CLI](../README.md#control-main-with-a-midi-fader) takes explicit assignments for direct instrument sends to Main. Type `mix` to see the source, last physical position, endpoints and status for each target. The [rack](project-storage.md#implemented-rack-snapshots) saves the assignment and accepted send level. Automatic Learn and the scene changes below are still proposals.
+The [single-scene CLI](../README.md#control-main-with-a-midi-fader) supports both [MIDI Learn](../README.md#learn-a-main-fader) and explicit assignments for direct instrument sends to Main. Type `mix` to see the source, last physical position, endpoints and status for each target. The [rack](project-storage.md#implemented-rack-snapshots) saves the assignment and accepted send level.
 
-The [MIDI input](../src/midi.rs) gives each assigned input, channel and CC combination its own queue of 256 positions. Unassigned controls are ignored. Notes and sustain keep a separate queue. The [control thread](../src/audio/play/mix/faders.rs) checks the controls before console commands on each poll, normally about every 5 ms. Every position reaches each target’s [Pickup](../crates/rindra-core/src/controls.rs) in order, including intermediate endpoint visits and skipped markers. Only the final changed gains for a linked control go to the mixer, together at a block boundary. The mixer ramps across one audio block.
+The [MIDI input](../src/midi/controls.rs) prepares one reusable queue of 256 positions per potential target on each input. Each assigned input, channel and CC combination gets one queue, shared by its linked targets. Outside Learn, unassigned controls are ignored. Notes and sustain keep a separate queue. The [control thread](../src/audio/play/mix/faders.rs) checks the controls before console commands on each poll, normally about every 5 ms. Every position reaches each target’s [Pickup](../crates/rindra-core/src/controls.rs) in order, including intermediate endpoint visits and skipped markers. Only the final changed gains for a linked control go to the mixer, together at a block boundary. The mixer ramps across one audio block.
 
 If the mixer queue is busy, the control thread leaves the sweep queued until all linked edits fit. An overflow discards the incomplete sweep, holds the accepted levels and rearms Pickup for that control. Losing the input clears its physical position. An accepted numeric send edit recalculates only that target’s marker. A mute leaves Pickup active. Levels outside the assigned range stay unchanged and show a warning until a manual edit brings them back into range.
 
 The [simulated tests](../src/audio/play/tests/faders.rs) cover separate Main and Monitor pairs, linked targets, muted edits, controller loss and releases during overload. [Private PipeWire recordings](live-vst3.md#main-fader-pickup) measure Pickup and manual edits with a real VST3 instrument and virtual controllers.
+
+### MIDI Learn during playback
+
+The [player](../src/audio/play/mix/faders/learn.rs) arms one existing Main send at a time. `learn N` uses the instrument's current endpoints or −24 to 0 dB for a first mapping. The optional endpoints in `learn N FROM_DB TO_DB` accept the same fractional and reversed ranges as `--main-fader`. The player shows the target's current assignment, then previews the detected source and its existing links. `learn confirm` keeps the other targets. `learn replace` removes them only from that input, channel and CC. `learn cancel` drops the proposal. Each instrument can have one active assignment.
+
+Learn selects the first eligible CC across all inputs. The MIDI callbacks share one atomic value containing the capture generation, selected source and latest position. The first callback to claim it sets the source. Only that source can update its position until Learn ends. The callback never waits or allocates to do this. A 7-bit CC has no mode field, so the player assumes absolute positions. Sustain and channel mode messages are excluded.
+
+The control thread holds MIDI gain changes throughout capture and review. Queued positions carry a generation so a busy mixer or late callback cannot replay a captured sweep after cancellation. On exit the latest captured position takes precedence over older queued positions, even if the player cancels before the first poll. A moved control rearms Pickup from its last known position. An untouched control keeps its previous Pickup state. A lost candidate cancels the proposal. `mix` repeats the preview. A [save](project-storage.md#implemented-rack-snapshots) during Learn includes the previous assignments and any accepted console edits.
+
+The [Learn tests](../src/audio/play/tests/learn.rs) check a held chord, pedal-up, input loss, linked and reversed targets, repeated reassignment, a busy mixer and cancellation. [Private recordings](live-vst3.md#learning-a-main-fader) check the level through review and cancellation.
 
 ## A quieter chorus
 
