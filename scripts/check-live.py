@@ -56,7 +56,8 @@ def check_pitch(ms, note, expected, frequencies):
 
 # One instrument, all three, one frozen, then one killed. A missing worker
 # interval at 128 frames is long enough to detect even inside a loud note.
-attack, departing, shared_note, returning = map(int, Path(sys.argv[2]).read_text().split())
+markers = map(int, Path(sys.argv[2]).read_text().split())
+attack, departing, shared_note, returning, reduced, remembered, restored = markers
 hold = section(50, attack + 300)
 longest = 0
 frame = frame_at(50)
@@ -82,7 +83,7 @@ if any(section(attack + 420, attack + 580)) or max(map(abs, section(attack + 720
 
 # Check absolute pitch before measuring intervals. Layers running sharp
 # together can still produce a perfect fifth and octave.
-reference = check_pitch(60, "initial C4", 261.63, range(250, 301))
+reference = check_pitch(60, "initial C4 (D4 −2)", 261.63, range(250, 301))
 
 # The shared C5 becomes G4 on layer 2 and stays C5 on layer 3. The live
 # +5 applies only to fresh global notes. C4's own second harmonic stays
@@ -152,3 +153,14 @@ for ms, hz, name in [(departing, 349.23, "departing F4"), (shared_note, 392, "sh
 if max(map(abs, section(departing + 970, departing + 1150))) > 1e-5:
     sys.exit("Departing instrument did not release or played a fresh note in scene 2")
 check_pitch(returning + 60, "fresh C4 after unavailable scene", 261.63, range(250, 361))
+
+# Scene 1 remembers +5. Scene 3 returns to its own starting pitch and saved
+# Main level after an unsaved 12 dB reduction and a temporary +7 shift.
+check_pitch(remembered + 60, "remembered F4 (C4 +5)", 349.23, range(230, 411))
+check_pitch(restored + 60, "restored C4", 261.63, range(230, 411))
+levels = [spectrum(t + 60)(261.63) for t in (returning, reduced, restored)]
+ratios = [v / levels[0] for v in levels[1:]]
+if any(abs(r / target - 1) > 0.05 for r, target in zip(ratios, [10 ** (-12 / 20), 1])):
+    sys.exit(f"Unexpected scene Main levels: {levels}")
+print("PASS scene Main recall off · relative C4 levels after edit and return",
+      [round(r, 4) for r in ratios])

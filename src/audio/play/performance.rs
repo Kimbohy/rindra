@@ -43,6 +43,16 @@ fn private_vst3_performance() {
             "1,2",
             "--scene",
             "3",
+            "--start-transpose",
+            "-2",
+            "--scene-setting",
+            "1",
+            "remember-transpose",
+            "on",
+            "--scene-setting",
+            "3",
+            "start",
+            "0",
             "--vst3",
             &vst,
             "--gain",
@@ -136,6 +146,11 @@ fn private_vst3_performance() {
     wait_for(&mut output, "Existing assignments for this control");
     wait_for(&mut output, "  1 → main · -30 to -6 dB");
     wait_for(&mut output, "Proposed · 3 → main");
+    writeln!(console, "scene 3 remember-main off").unwrap();
+    wait_for(
+        &mut output,
+        "Scene 3 · instruments 1,2 · start 0 · remember-main off",
+    );
     writeln!(console, "transpose 12").unwrap();
     std::thread::sleep(Duration::from_millis(100));
     // The replacement can be heard on Main only if the edited group path
@@ -191,6 +206,10 @@ fn private_vst3_performance() {
     expected
         .define_scenes(&["1,2,3", "2,3", "1,2", "3"], 3)
         .unwrap();
+    expected.set_global_start("-2").unwrap();
+    expected.set_scene("1", "remember-transpose", "on").unwrap();
+    expected.set_scene("3", "start", "0").unwrap();
+    expected.set_scene("3", "remember-main", "off").unwrap();
     assert_eq!(mix, expected);
 
     let mut child = Command::new(binary)
@@ -257,7 +276,9 @@ fn private_vst3_performance() {
     first.send(&[0x80, 60, 0]).unwrap();
     pause(100);
     let start = std::time::Instant::now();
-    first.send(&[0x90, 60, 110]).unwrap();
+    // The saved start of −2 makes physical D4 sound C4, even though the
+    // original player was at +12 when it saved with transpose recall on.
+    first.send(&[0x90, 62, 110]).unwrap();
     first.send(&[0xb0, 64, 127]).unwrap(); // Keep down through worker loss and retry.
     // Hold C4 across a global change. The shared physical C5 should still
     // play G4 on the fixed layer and C5 on the bypassed layer.
@@ -383,14 +404,31 @@ fn private_vst3_performance() {
     writeln!(console, "scenes").unwrap();
     wait_for(&mut lines, "Scene 3 · instruments 1,2 · selected");
     pause(300);
-    let returning = start.elapsed().as_millis();
-    first.send(&[0x90, 60, 110]).unwrap();
-    pause(350);
-    first.send(&[0x80, 60, 0]).unwrap();
-    pause(250);
+    let mut strike_c4 = || {
+        let onset = start.elapsed().as_millis();
+        first.send(&[0x90, 60, 110]).unwrap();
+        pause(350);
+        first.send(&[0x80, 60, 0]).unwrap();
+        pause(250);
+        onset
+    };
+    let returning = strike_c4();
+    // Scene 3 discards both live edits. Scene 1 remembers the +5 it had
+    // when the held F4 departed, even though its configured start is −2.
+    writeln!(console, "send 1 main -30").unwrap();
+    wait_for(&mut lines, "1 → main · -30 dB");
+    pause(75);
+    let quiet = strike_c4();
+    writeln!(console, "transpose 7").unwrap();
+    writeln!(console, "scene 1").unwrap();
+    wait_for(&mut lines, "Scene 1 selected · 2 of 3 active · transpose 5");
+    let remembered = strike_c4();
+    writeln!(console, "scene 3").unwrap();
+    wait_for(&mut lines, "Scene 3 selected · 2 of 2 active · transpose 0");
+    let restored = strike_c4();
     std::fs::write(
         std::env::var("RINDRA_TEST_MARKER").unwrap(),
-        format!("{attack} {departing} {shared} {returning}"),
+        format!("{attack} {departing} {shared} {returning} {quiet} {remembered} {restored}"),
     )
     .unwrap();
     writeln!(console, "quit").unwrap();
