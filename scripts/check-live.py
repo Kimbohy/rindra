@@ -129,3 +129,12 @@ if any(abs(r / target - 1) > 0.05 for r, target in zip(ratios, expected)):
     sys.exit(f"Unexpected MIDI fader levels: {fader}, ratios {ratios}")
 print("PASS MIDI Pickup · relative peaks at contact, low, high and manual edit",
       [round(r, 4) for r in ratios])
+
+# Sweeping the already assigned CC during Learn must hold the manual level.
+# Cancel at 127, move to 100, then cross the marker and go to the low end.
+learn = [peak_after_retry(t + 60, t + 190) / fader[0] for t in (6400, 6800, 7200)]
+expected = [1, 1, 10 ** (-12 / 20)]
+if any(abs(r / target - 1) > 0.05 for r, target in zip(learn, expected)):
+    sys.exit(f"Unexpected MIDI Learn levels: {learn}")
+print("PASS MIDI Learn · relative peaks during preview, after cancel and after Pickup",
+      [round(r, 4) for r in learn])

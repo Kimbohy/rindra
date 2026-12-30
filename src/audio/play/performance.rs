@@ -5,6 +5,17 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+fn wait_for(lines: &mut impl Iterator<Item = std::io::Result<String>>, prefix: &str) {
+    for line in lines {
+        let line = line.unwrap();
+        println!("{line}");
+        if line.starts_with(prefix) {
+            return;
+        }
+    }
+    panic!("Player exited before {prefix}");
+}
+
 #[test]
 #[ignore = "requires scripts/check-pipewire.sh --vst3 and a sustaining test synth"]
 fn private_vst3_performance() {
@@ -28,12 +39,6 @@ fn private_vst3_performance() {
             &vst,
             "--gain",
             "-18",
-            "--main-fader",
-            "2",
-            "1",
-            "21",
-            "-30",
-            "-6",
             "--keys",
             "60",
             "64",
@@ -102,11 +107,27 @@ fn private_vst3_performance() {
         .unwrap();
     let mut console = original.stdin.take().unwrap();
     let mut output = BufReader::new(original.stdout.take().unwrap()).lines();
-    for line in output.by_ref() {
-        if line.unwrap().starts_with("VST3 instruments") {
-            break;
-        }
-    }
+    wait_for(&mut output, "VST3 instruments");
+    // Discover an unassigned control, then save while a second assignment
+    // to the same control is still awaiting confirmation.
+    writeln!(console, "learn 1 -30 -6").unwrap();
+    wait_for(&mut output, "MIDI Learn armed · 1");
+    second.send(&[0xb0, 21, 64]).unwrap();
+    wait_for(
+        &mut output,
+        "MIDI Learn detected · input 2 · Ch 1 · CC 21 · position 64",
+    );
+    writeln!(console, "learn confirm").unwrap();
+    wait_for(
+        &mut output,
+        "MIDI Learn assigned · input 2 · Ch 1 · CC 21 → instrument 1 main",
+    );
+    writeln!(console, "learn 3 -6 -30").unwrap();
+    wait_for(&mut output, "MIDI Learn armed · 3");
+    second.send(&[0xb0, 21, 127]).unwrap();
+    wait_for(&mut output, "Existing assignments for this control");
+    wait_for(&mut output, "  1 → main · -30 to -6 dB");
+    wait_for(&mut output, "Proposed · 3 → main");
     writeln!(console, "transpose 12").unwrap();
     std::thread::sleep(Duration::from_millis(100));
     // The replacement can be heard on Main only if the edited group path
@@ -116,7 +137,7 @@ fn private_vst3_performance() {
     writeln!(console, "master upper unmute").unwrap();
     writeln!(console, "master monitor mute").unwrap();
     writeln!(console, "save {}", path.display()).unwrap();
-    assert!(output.any(|line| line.unwrap().starts_with("Saved rack")));
+    wait_for(&mut output, "Saved rack");
     writeln!(console, "quit").unwrap();
     assert!(original.wait().unwrap().success());
     let (layers, mix) = super::rack::load(&path).unwrap();
@@ -147,6 +168,7 @@ fn private_vst3_performance() {
             to_db: -6.0,
         }
     );
+    assert_eq!(layers[2].main_fader, MainFader::Off);
     let mut expected = super::mix::Mix::stereo([-18.0, -24.0, -24.0]);
     for edit in [
         Setup::Bus("group", "upper"),
@@ -239,11 +261,7 @@ fn private_vst3_performance() {
     signal(workers[2], "-KILL");
     pause(350);
     writeln!(console, "retry 2").unwrap();
-    assert!(lines.by_ref().any(|line| {
-        let line = line.unwrap();
-        println!("{line}");
-        line.starts_with("Instrument 2 rejoined")
-    }));
+    wait_for(&mut lines, "Instrument 2 rejoined");
     pause(250);
     second.send(&[0x80, 72, 0]).unwrap();
     first.send(&[0xb0, 64, 100]).unwrap(); // Repeated down is not a new press.
@@ -292,22 +310,39 @@ fn private_vst3_performance() {
     for position in [0, 64, 127] {
         first.send(&[0xb0, 21, position]).unwrap();
     }
-    for position in [106, 40, 0, 127, 110] {
-        if position == 110 {
-            writeln!(console, "send 1 main -18").unwrap();
-            assert!(
-                lines
-                    .by_ref()
-                    .any(|line| line.unwrap() == "1 → main · -18 dB")
-            );
-        }
-        second.send(&[0xb0, 21, position]).unwrap();
+    let mut strike = || {
         pause(75);
         first.send(&[0x90, 64, 90]).unwrap();
         pause(250);
         first.send(&[0x80, 64, 0]).unwrap();
         pause(75);
+    };
+    for position in [106, 40, 0, 127, 110] {
+        if position == 110 {
+            writeln!(console, "send 1 main -18").unwrap();
+            wait_for(&mut lines, "1 → main · -18 dB");
+        }
+        second.send(&[0xb0, 21, position]).unwrap();
+        strike();
     }
+
+    // At 110 the marker is 64. A live sweep would end at −6 dB. Compare
+    // identical attacks during review, after cancel and after fresh Pickup.
+    writeln!(console, "learn 3 -6 -30").unwrap();
+    wait_for(&mut lines, "MIDI Learn armed · 3");
+    for position in [64, 0, 127] {
+        second.send(&[0xb0, 21, position]).unwrap();
+    }
+    wait_for(&mut lines, "Proposed · 3 → main");
+    strike();
+    writeln!(console, "learn cancel").unwrap();
+    wait_for(&mut lines, "MIDI Learn cancelled");
+    second.send(&[0xb0, 21, 100]).unwrap();
+    strike();
+    for position in [64, 0] {
+        second.send(&[0xb0, 21, position]).unwrap();
+    }
+    strike();
     writeln!(console, "quit").unwrap();
     for line in lines {
         println!("{}", line.unwrap());
