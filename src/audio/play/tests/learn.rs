@@ -273,3 +273,25 @@ fn sine_learns_a_live_control_and_waits_for_a_level_inside_the_range() {
     expected.configure(Setup::Send("1", "main", "-6")).unwrap();
     assert_eq!(options.mix, expected);
 }
+
+#[test]
+fn cancelling_before_the_first_poll_keeps_the_newest_physical_position() {
+    let args: Vec<_> = "keys --vst3 piano --main-fader 1 16 21 -24 0"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let (mut options, mut rack, mut mixer) = setup(&args);
+    let held = options.mix.clone();
+    // An unread position predates the capture. Going from 127 to 80
+    // after cancellation never reaches the marker at 32.
+    sweep(&mut rack.inputs[0], 21, &[0]);
+    mixer.command(&mut options, "learn 1").unwrap();
+    sweep(&mut rack.inputs[0], 21, &[127]);
+    mixer.command(&mut options, "learn cancel").unwrap();
+    sweep(&mut rack.inputs[0], 21, &[100, 80]);
+    mixer.poll(&mut options);
+    assert_eq!(options.mix, held);
+    sweep(&mut rack.inputs[0], 21, &[32, 0]);
+    mixer.poll(&mut options);
+    assert_ne!(options.mix, held);
+}

@@ -128,6 +128,9 @@ impl MidiFaders {
         if let Some((source, position)) = self.learn.finish()
             && let Some(control) = self.controls.get_mut(&source)
         {
+            if let Some(reader) = &mut control.reader {
+                reader.discard_before(self.learn.generation());
+            }
             let physical = (!self.ports[&source.input].lost()).then_some(position);
             if control.position != physical {
                 control.rearm(mix, physical);

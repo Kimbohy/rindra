@@ -180,6 +180,18 @@ impl ControlPort {
 }
 
 impl ControlReader {
+    /// A captured value supersedes unread positions from before Learn. The
+    /// same input produces both, so old positions form a prefix. Keep any
+    /// live movement already queued since the control thread disarmed.
+    pub fn discard_before(&mut self, generation: u32) {
+        for _ in 0..self.queue.slots() {
+            if self.queue.peek().is_ok_and(|m| m.generation == generation) {
+                break;
+            }
+            let _ = self.queue.pop();
+        }
+    }
+
     fn discard(&mut self) {
         for _ in 0..self.queue.slots() {
             let _ = self.queue.pop();
