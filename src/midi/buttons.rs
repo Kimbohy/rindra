@@ -3,10 +3,33 @@
 use super::{Source, Writer};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 const CAPACITY: usize = 8;
+// Zero is unassigned. Ordinary revisions identify scene buttons.
+pub(super) const PANIC: u32 = u32::MAX;
+
+// Console and MIDI can both request silence. A counter lets the audio
+// thread and scene switches observe the same reset without clearing a flag.
+#[derive(Clone, Default)]
+pub(crate) struct Panic(Arc<AtomicU64>);
+
+impl Panic {
+    pub fn trigger(&self) {
+        self.0.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Button {
+    Scene,
+    Panic,
+}
 
 const CCS: usize = 120;
 const KEYS: usize = 16 * CCS;
@@ -20,10 +43,12 @@ struct Press {
     channel: u8,
     cc: u8,
     revision: u32,
+    generation: u64,
 }
 
 pub(super) struct ButtonWriter {
     down: [bool; KEYS],
+    panic: Panic,
     revisions: Arc<[AtomicU32]>,
     queue: Producer<Press>,
     overflow: Arc<AtomicBool>,
@@ -40,7 +65,11 @@ impl ButtonWriter {
         (self.revisions[i].load(Ordering::Acquire), pressed)
     }
 
-    pub(super) fn push(&mut self, at: Instant, channel: u8, cc: u8, revision: u32) {
+    pub(super) fn press(&mut self, at: Instant, channel: u8, cc: u8, revision: u32) {
+        if revision == PANIC {
+            self.panic.trigger();
+            return;
+        }
         if !self.overflow.load(Ordering::Acquire)
             && self
                 .queue
@@ -49,6 +78,7 @@ impl ButtonWriter {
                     channel,
                     cc,
                     revision,
+                    generation: self.panic.generation(),
                 })
                 .is_err()
         {
@@ -66,30 +96,38 @@ struct Port {
 }
 
 #[derive(Default)]
-pub(crate) struct Buttons(Vec<Port>);
+pub(crate) struct Buttons {
+    ports: Vec<Port>,
+    pub panic: Panic,
+}
 
 impl Buttons {
     pub fn connect(
         &mut self,
         input: usize,
         writer: &mut Writer,
-        sources: impl Iterator<Item = Source>,
+        sources: impl Iterator<Item = (Source, Button)>,
     ) {
         // Allocate once, including on spare inputs opened for Learn. Zero
         // means unassigned. Replacing a mapping invalidates its old presses.
         let revisions: Arc<[AtomicU32]> = (0..KEYS).map(|_| AtomicU32::new(0)).collect();
-        for source in sources.filter(|s| s.input == input) {
-            revisions[key(source.channel, source.cc)].store(1, Ordering::Relaxed);
+        for (source, button) in sources.filter(|(s, _)| s.input == input) {
+            let revision = match button {
+                Button::Scene => 1,
+                Button::Panic => PANIC,
+            };
+            revisions[key(source.channel, source.cc)].store(revision, Ordering::Relaxed);
         }
         let (tx, rx) = RingBuffer::new(CAPACITY);
         let overflow = Arc::new(AtomicBool::new(false));
         writer.buttons = Some(ButtonWriter {
             down: [false; KEYS],
+            panic: self.panic.clone(),
             revisions: revisions.clone(),
             queue: tx,
             overflow: overflow.clone(),
         });
-        self.0.push(Port {
+        self.ports.push(Port {
             input,
             revisions,
             queue: rx,
@@ -98,22 +136,28 @@ impl Buttons {
         });
     }
 
-    pub fn assign(&mut self, source: Source) -> Result<(), &'static str> {
+    pub fn assign(&mut self, source: Source, button: Button) -> Result<(), &'static str> {
         let port = self
-            .0
+            .ports
             .iter()
             .find(|p| p.input == source.input)
-            .ok_or("Missing scene button input.")?;
+            .ok_or("Missing button input.")?;
         let revision = &port.revisions[key(source.channel, source.cc)];
-        let next = revision.load(Ordering::Relaxed).wrapping_add(1).max(1);
+        let next = match button {
+            Button::Panic => PANIC,
+            Button::Scene => match revision.load(Ordering::Relaxed).wrapping_add(1) {
+                0 | PANIC => 1,
+                n => n,
+            },
+        };
         revision.store(next, Ordering::Release);
         Ok(())
     }
 
     // Take just one press. Resolve relative actions only after the previous
     // request has been acknowledged, including requests that were rejected.
-    pub fn take(&mut self, now: Instant) -> Option<Source> {
-        self.0
+    pub fn take(&mut self, now: Instant) -> Option<(Source, u64)> {
+        self.ports
             .iter_mut()
             .filter_map(|port| {
                 if port.lost.load(Ordering::Acquire) {
@@ -132,6 +176,13 @@ impl Buttons {
                     );
                     return None;
                 }
+                // Drain only the old backlog, bounded by the queue snapshot.
+                for _ in 0..port.queue.slots() {
+                    if port.queue.peek().ok()?.generation == self.panic.generation() {
+                        break;
+                    }
+                    let _ = port.queue.pop();
+                }
                 let at = port.queue.peek().ok()?.at;
                 (at <= now).then_some(((at, port.input), port))
             })
@@ -139,11 +190,13 @@ impl Buttons {
             .and_then(|(_, port)| {
                 let press = port.queue.pop().ok()?;
                 let revision = &port.revisions[key(press.channel, press.cc)];
-                (press.revision == revision.load(Ordering::Acquire)).then_some(Source {
+                let source = Source {
                     input: port.input,
                     channel: press.channel,
                     cc: press.cc,
-                })
+                };
+                (press.revision == revision.load(Ordering::Acquire))
+                    .then_some((source, press.generation))
             })
     }
 }
@@ -178,13 +231,46 @@ mod tests {
                 tx.capture(now, &[0xbf, 119, before]);
                 assert_eq!(learn.candidate(), Some((source, before)));
                 assert_eq!(buttons.take(now), None);
-                buttons.assign(source).unwrap();
+                buttons.assign(source, Button::Scene).unwrap();
                 assert_eq!(learn.finish(), Some((source, before)));
                 tx.capture(now, &[0xbf, 119, after]);
-                let expected = matches!((before, after), (0..=63, 64..=127)).then_some(source);
+                let expected = matches!((before, after), (0..=63, 64..=127)).then_some((source, 0));
                 assert_eq!(buttons.take(now), expected, "{before} → {after}");
                 assert_eq!(buttons.take(now), None);
             }
+        }
+    }
+
+    #[test]
+    fn panic_is_edge_triggered_and_cannot_be_captured_in_either_learn_mode() {
+        let source = Source {
+            input: 0,
+            channel: 1,
+            cc: 0,
+        };
+        let (mut tx, _reader) = pipe();
+        let mut buttons = Buttons::default();
+        buttons.connect(0, &mut tx, [(source, Button::Panic)].into_iter());
+        let learn = Learn::default();
+        let _port = tx.control_port(0, &learn, 1);
+        let now = Instant::now();
+        for arm in [Learn::arm, Learn::arm_button] {
+            arm(&learn);
+            for before in 0..=127 {
+                for after in 0..=127 {
+                    tx.capture(now, &[0xb0, 0, before]);
+                    let previous = buttons.panic.generation();
+                    tx.capture(now, &[0xb0, 0, after]);
+                    let reset = matches!((before, after), (0..=63, 64..=127));
+                    assert_eq!(
+                        buttons.panic.generation() - previous,
+                        u64::from(reset),
+                        "{before} → {after}"
+                    );
+                }
+            }
+            assert_eq!(learn.finish(), None);
+            assert_eq!(buttons.take(now), None);
         }
     }
 
@@ -197,18 +283,18 @@ mod tests {
         });
         let (mut tx, _reader) = pipe();
         let mut buttons = Buttons::default();
-        buttons.connect(0, &mut tx, sources.into_iter());
+        buttons.connect(0, &mut tx, sources.into_iter().map(|s| (s, Button::Scene)));
         let now = Instant::now();
         tx.capture(now, &[0xb0, 80, 127]);
         tx.capture(now, &[0xb0, 81, 127]);
-        buttons.assign(sources[0]).unwrap();
+        buttons.assign(sources[0], Button::Scene).unwrap();
         tx.capture(now, &[0xb0, 80, 100]);
         assert_eq!(buttons.take(now), None);
-        assert_eq!(buttons.take(now), Some(sources[1]));
+        assert_eq!(buttons.take(now), Some((sources[1], 0)));
         assert_eq!(buttons.take(now), None);
         tx.capture(now, &[0xb0, 80, 0]);
         tx.capture(now, &[0xb0, 80, 127]);
-        assert_eq!(buttons.take(now), Some(sources[0]));
+        assert_eq!(buttons.take(now), Some((sources[0], 0)));
     }
 
     #[test]
@@ -233,8 +319,8 @@ mod tests {
         let mut buttons = Buttons::default();
         let (mut a, _first) = pipe();
         let (mut b, _second) = pipe();
-        buttons.connect(1, &mut b, sources.into_iter());
-        buttons.connect(0, &mut a, sources.into_iter());
+        buttons.connect(1, &mut b, sources.into_iter().map(|s| (s, Button::Scene)));
+        buttons.connect(0, &mut a, sources.into_iter().map(|s| (s, Button::Scene)));
         let now = Instant::now();
         let later = now + Duration::from_millis(10);
         a.capture(now, &[0xb0, 80, 64]);
@@ -245,10 +331,10 @@ mod tests {
         b.capture(now, &[0xb0, 80, 0]);
         b.capture(now, &[0xb0, 80, 64]);
         for assignment in [0, 1, 2, 0] {
-            assert_eq!(buttons.take(now), Some(sources[assignment]));
+            assert_eq!(buttons.take(now), Some((sources[assignment], 0)));
         }
         assert_eq!(buttons.take(now), None);
-        assert_eq!(buttons.take(later), Some(sources[1]));
+        assert_eq!(buttons.take(later), Some((sources[1], 0)));
     }
 
     #[test]
@@ -261,8 +347,12 @@ mod tests {
             channel: 1,
             cc: 80,
         });
-        buttons.connect(0, &mut tx, sources.into_iter());
-        buttons.connect(1, &mut other, sources.into_iter());
+        buttons.connect(0, &mut tx, sources.into_iter().map(|s| (s, Button::Scene)));
+        buttons.connect(
+            1,
+            &mut other,
+            sources.into_iter().map(|s| (s, Button::Scene)),
+        );
         let mut controls = tx.control_port(0, &Learn::default(), 1);
         let mut fader = controls.watch(1, 21);
         let now = Instant::now();
@@ -276,7 +366,7 @@ mod tests {
         tx.capture(now, &[0x80, 60, 0]);
         tx.capture(now, &[0xb0, 64, 0]);
         other.capture(now, &[0xb0, 80, 127]);
-        assert_eq!(buttons.take(now), Some(sources[1]));
+        assert_eq!(buttons.take(now), Some((sources[1], 0)));
         tx.capture(now, &[0xb0, 80, 100]);
         assert_eq!(buttons.take(now), None);
         assert!(!notes.lost());
@@ -298,6 +388,6 @@ mod tests {
         assert!(notes.queue.pop().is_err());
         tx.capture(now, &[0xb0, 80, 0]);
         tx.capture(now, &[0xb0, 80, 127]);
-        assert_eq!(buttons.take(now), Some(sources[0]));
+        assert_eq!(buttons.take(now), Some((sources[0], 0)));
     }
 }

@@ -113,7 +113,7 @@ fn panic_discards_queued_and_sustained_notes_but_keeps_transpose() {
     player.render(&mut out, now);
     assert!(peak(&out) > 0.0);
     b.capture(now, &[0x90, 69, 127]);
-    player.controls.panic.store(true, Ordering::Release);
+    player.controls.panic.trigger();
     player.controls.transpose.store(2, Ordering::Release);
     player.render(&mut out, now);
     assert_eq!(peak(&out), 0.0);
@@ -282,7 +282,7 @@ impl SimulatedRack {
         let player = Player::prepare(
             48000,
             readers,
-            Arc::default(),
+            Controls::with_midi(&options.midi_controls),
             instruments,
             8,
             options.routing.bind(channels).unwrap(),

@@ -160,19 +160,31 @@ impl Controller {
             // Leave the reply poll free for console actions and save completion,
             // even when a controller sends presses continuously.
             if !awaiting_reply
-                && let Some(source) = options
+                && let Some((source, generation)) = options
                     .midi_controls
                     .buttons
                     .take(std::time::Instant::now())
                 && let Some(index) = options.mix.button_destination(source)
-                && let Err(error) = self.scenes.request(options, index, Some(source.input))
+                && let Err(error) =
+                    self.scenes
+                        .request(options, index, Some(source.input), generation)
             {
                 eprintln!("{error}");
             }
         }
     }
 
+    #[cfg(test)]
     pub fn command(&mut self, options: &mut Options<'_>, line: &str) -> Result<(), &'static str> {
+        self.command_at(options, line, options.midi_controls.panic().generation())
+    }
+
+    pub fn command_at(
+        &mut self,
+        options: &mut Options<'_>,
+        line: &str,
+        panic_generation: u64,
+    ) -> Result<(), &'static str> {
         if self.switching() {
             return Err("Scene change pending.");
         }
@@ -184,7 +196,7 @@ impl Controller {
             }
             ["scene", number] => {
                 let index = options.mix.scene_index(number)?;
-                return self.scenes.request(options, index, None);
+                return self.scenes.request(options, index, None, panic_generation);
             }
             ["scene", number, key, value] => {
                 options.mix.set_scene(number, key, value)?;
@@ -239,6 +251,10 @@ impl Controller {
 }
 
 impl Port {
+    pub fn cancel(&mut self, recall: scenes::Recall) -> Result<(), &'static str> {
+        self.scenes.cancel(recall)
+    }
+
     pub fn finish(
         &mut self,
         recall: scenes::Recall,

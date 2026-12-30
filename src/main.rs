@@ -27,7 +27,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      Assign that monitor to an output. Use retry return after input loss.");
                 println!("      Repeat --scene N[,N...] to select instruments, e.g. --scene 1,3 --scene 2,3.");
                 println!("      Momentary buttons · repeat --scene-cc INPUT CHANNEL CC next|previous|N.");
-                println!("      Use --scene-cc off to clear saved buttons. CC64 stays reserved for sustain.");
+                println!("      Panic · repeat --panic-cc INPUT CHANNEL CC. CC64 stays reserved for sustain.");
+                println!("      Use --scene-cc off or --panic-cc off to clear that type of saved button.");
                 println!("      Set --start-transpose N (−48 to 48) or --scene-setting N SETTING VALUE.");
                 println!("      Settings · start global|N  remember-main on|off  remember-transpose on|off");
                 println!("      Edit during playback with scene N SETTING VALUE.");
@@ -47,7 +48,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("      Channel 1–16 · CC 0–119 except 64 · distinct endpoints −60 to 0 dB · type mix for markers");
                 println!("      With a VST3 rack, --controller N opens one extra input at the end for MIDI Learn.");
                 println!("      MIDI Learn · learn N [FROM_DB TO_DB] for instrument N → Main, then move a fader.");
-                println!("      Or learn scene next|previous|N, then press a momentary button.");
+                println!("      Or learn scene next|previous|N or learn panic, then press a momentary button.");
                 println!("      Use learn confirm to assign, learn replace to remove existing links, or learn cancel.");
                 println!("      Live · transpose N temporarily shifts layers that follow global transpose.");
             }

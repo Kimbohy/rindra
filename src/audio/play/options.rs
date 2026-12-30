@@ -64,7 +64,7 @@ impl Spec {
         for source in buttons {
             *used
                 .get_mut(source.input)
-                .ok_or("Scene button input is out of range.")? = true;
+                .ok_or("Button input is out of range.")? = true;
         }
         for layer in layers {
             let pedal = layer.sustain.input(layer.input);
@@ -81,7 +81,7 @@ impl Spec {
         let count = used.iter().filter(|&&assigned| assigned).count();
         if used[..count].contains(&false) {
             return Err(
-                "Assign each MIDI input to notes, a pedal, a fader or a scene button without gaps.",
+                "Assign each MIDI input to notes, a pedal, a fader or a button without gaps.",
             );
         }
         Ok(count)
@@ -156,6 +156,7 @@ impl<'a> Options<'a> {
         let mut global_start = None;
         let mut scene_settings = Vec::new();
         let mut buttons: Option<Vec<SceneButton>> = None;
+        let mut panic_buttons: Option<Vec<crate::midi::Source>> = None;
         while let Some((flag, tail)) = rest.split_first() {
             let Some((value, tail)) = tail.split_first() else {
                 return Err(format!("Missing value for {flag}"));
@@ -176,6 +177,21 @@ impl<'a> Options<'a> {
                 }
                 "--controller" if controller.is_none() => controller = Some(position(value)?),
                 "--scene" => scenes.push(value.as_str()),
+                "--panic-cc" => {
+                    if value == "off" && panic_buttons.is_none() {
+                        panic_buttons = Some(Vec::new());
+                        continue;
+                    }
+                    if value == "off" || panic_buttons.as_ref().is_some_and(Vec::is_empty) {
+                        return Err("Use --panic-cc off alone to clear saved Panic buttons.".into());
+                    }
+                    let [channel, cc, tail @ ..] = rest else {
+                        return Err("Use --panic-cc INPUT CHANNEL CC.".into());
+                    };
+                    rest = tail;
+                    let source = crate::midi::Source::parse(position(value)?, channel, cc)?;
+                    panic_buttons.get_or_insert_default().push(source);
+                }
                 "--scene-cc" => {
                     if value == "off" && buttons.is_none() {
                         buttons = Some(Vec::new());
@@ -365,8 +381,11 @@ impl<'a> Options<'a> {
         if let Some(buttons) = buttons {
             mix.set_buttons(buttons);
         }
+        if let Some(buttons) = panic_buttons {
+            mix.set_panic_buttons(buttons);
+        }
         if !layers.is_empty() {
-            let count = Spec::input_count(&layers, mix.scene_sources())?;
+            let count = Spec::input_count(&layers, mix.button_sources())?;
             // A spare controller can be opened before its first CC is known.
             // Keep it last so a save before confirmation has no input gap.
             if controller.is_some_and(|index| index != count) {
@@ -676,6 +695,18 @@ mod tests {
             "a --scene-setting 1 start +49",
             "a --scene-setting 1 start default",
             "a --scene-setting 1 unknown off",
+            "a --panic-cc 1 1",
+            "a --panic-cc 2 1 80",
+            "a --panic-cc 1 0 80",
+            "a --panic-cc 1 17 80",
+            "a --panic-cc 1 1 64",
+            "a --panic-cc 1 1 120",
+            "a --panic-cc 1 1 80 --panic-cc 1 1 80",
+            "a --panic-cc 1 1 80 --panic-cc off",
+            "a --panic-cc off --panic-cc 1 1 80",
+            "a --panic-cc 1 1 80 --scene-cc 1 1 80 next",
+            "a --vst3 piano --main-fader 1 1 21 -24 0 --panic-cc 1 1 21",
+            "a b c --vst3 piano --panic-cc 3 1 80",
             "a --scene-cc 1 1 80",
             "a --scene-cc 0 1 80 next",
             "a --scene-cc 2 1 80 next",

@@ -14,6 +14,18 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    pub fn parse(input: usize, channel: &str, cc: &str) -> Result<Self, &'static str> {
+        Ok(Self {
+            input,
+            channel: channel
+                .parse()
+                .map_err(|_| "Choose a MIDI channel from 1 to 16.")?,
+            cc: cc
+                .parse()
+                .map_err(|_| "Choose a CC from 0 to 119, excluding sustain (64).")?,
+        })
+    }
+
     pub fn validate(self) -> Result<(), &'static str> {
         if self.input >= super::MAX_INPUTS
             || !(1..=16).contains(&self.channel)
@@ -176,14 +188,15 @@ impl Writer {
         let button_learn = word & BUTTON != 0;
         if let Some(buttons) = &mut self.buttons {
             let (revision, pressed) = buttons.update(channel, cc, position);
-            // Button Learn gets first choice of a fresh press, even on an
-            // existing mapping. Other assigned buttons still work in review.
-            if button_learn && learn.observe(word, source, position, pressed) {
+            // Panic is never a candidate. Finish tracking a captured button
+            // even while confirmation publishes its new assignment.
+            let eligible = pressed && revision != super::buttons::PANIC;
+            if button_learn && learn.observe(word, source, position, eligible) {
                 return;
             }
             if revision != 0 {
                 if pressed {
-                    buttons.push(at, channel, cc, revision);
+                    buttons.press(at, channel, cc, revision);
                 }
                 return;
             }

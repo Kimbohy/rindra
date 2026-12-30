@@ -1,7 +1,7 @@
-//! Rack-wide bindings for momentary scene switches. Only logical MIDI
+//! Rack-wide bindings for momentary buttons. Only logical MIDI
 //! sources and destinations are saved, never the current button state.
 use super::Mix;
-use crate::midi::Source;
+use crate::midi::{Button, Source};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -61,18 +61,49 @@ impl SceneButton {
         cc: &str,
         target: &str,
     ) -> Result<Self, &'static str> {
-        let usage = "Use --scene-cc INPUT CHANNEL CC next|previous|N.";
-        let source = Source {
-            input,
-            channel: channel.parse().map_err(|_| usage)?,
-            cc: cc.parse().map_err(|_| usage)?,
-        };
+        let source = Source::parse(input, channel, cc)?;
         let action = Action::parse(target)?;
         Ok(Self { source, action })
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ButtonTarget {
+    Scene(Action),
+    Panic,
+}
+
+impl ButtonTarget {
+    pub(super) fn kind(self) -> Button {
+        match self {
+            Self::Scene(_) => Button::Scene,
+            Self::Panic => Button::Panic,
+        }
+    }
+}
+
+impl std::fmt::Display for ButtonTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Scene(action) => action.fmt(f),
+            Self::Panic => f.write_str("Panic"),
+        }
+    }
+}
+
 impl Mix {
+    pub fn panic_sources(&self) -> impl Iterator<Item = Source> + '_ {
+        self.panic_buttons.iter().copied()
+    }
+
+    pub fn button_sources(&self) -> impl Iterator<Item = Source> + '_ {
+        self.scene_sources().chain(self.panic_sources())
+    }
+
+    pub fn set_panic_buttons(&mut self, sources: Vec<Source>) {
+        self.panic_buttons = sources;
+    }
+
     pub fn scene_sources(&self) -> impl Iterator<Item = Source> + '_ {
         self.scene_buttons.iter().map(|button| button.source)
     }
@@ -83,11 +114,13 @@ impl Mix {
 
     pub(super) fn validate_buttons(&self) -> Result<(), &'static str> {
         let mut used = BTreeSet::new();
-        for button in &self.scene_buttons {
-            button.source.validate()?;
-            if !used.insert(button.source) {
-                return Err("Choose one scene action per input, channel and CC.");
+        for source in self.button_sources() {
+            source.validate()?;
+            if !used.insert(source) {
+                return Err("Choose one button action per input, channel and CC.");
             }
+        }
+        for button in &self.scene_buttons {
             button.action.validate(self)?;
         }
         Ok(())
@@ -96,6 +129,9 @@ impl Mix {
     pub(super) fn show_buttons(&self) {
         for button in &self.scene_buttons {
             println!("Scene button · {} → {}", button.source, button.action);
+        }
+        for source in self.panic_sources() {
+            println!("Panic button · {source}");
         }
     }
 
@@ -106,7 +142,12 @@ impl Mix {
             .map(|b| b.action)
     }
 
-    pub(super) fn assign_button(&mut self, source: Source, action: Action) {
+    pub(super) fn assign_button(&mut self, source: Source, target: ButtonTarget) {
+        let ButtonTarget::Scene(action) = target else {
+            self.scene_buttons.retain(|b| b.source != source);
+            self.panic_buttons.push(source);
+            return;
+        };
         if let Some(button) = self.scene_buttons.iter_mut().find(|b| b.source == source) {
             button.action = action;
         } else {

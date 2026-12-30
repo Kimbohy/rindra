@@ -180,17 +180,21 @@ pub(super) struct Port {
     replies: Producer<Reply>,
 }
 
-struct Reply {
-    index: usize,
+struct Selection {
     ready: u16,
     previous_transpose: i8,
-    accepted: bool,
+}
+
+struct Reply {
+    index: usize,
+    result: Result<Selection, &'static str>,
 }
 
 pub(in crate::audio::play) struct Recall {
     pub index: usize,
     pub mask: u16,
     pub button_input: Option<usize>,
+    pub panic_generation: u64,
     pub transpose: i8,
     changes: [Option<Change>; 16],
 }
@@ -274,6 +278,7 @@ impl Switches {
         options: &Options<'_>,
         index: usize,
         button_input: Option<usize>,
+        panic_generation: u64,
     ) -> Result<(), &'static str> {
         let mix = &options.mix;
         let number = index + 1;
@@ -295,6 +300,7 @@ impl Switches {
                 index,
                 mask,
                 button_input,
+                panic_generation,
                 transpose: mix.incoming_transpose(index),
                 changes,
             })
@@ -304,30 +310,25 @@ impl Switches {
     }
 
     pub fn poll(&mut self, options: &mut Options<'_>) {
-        let Ok(Reply {
-            index,
-            ready,
-            previous_transpose,
-            accepted,
-        }) = self.replies.pop()
-        else {
+        let Ok(Reply { index, result }) = self.replies.pop() else {
             return;
         };
         self.pending = false;
         let number = index + 1;
         let mask = options.routing.scene_masks[index];
-        if !accepted {
-            let reason = if ready & mask == 0 {
-                "no ready instruments"
-            } else {
-                "controller disconnected"
-            };
-            eprintln!(
-                "Scene {number} unavailable · {reason} · keeping scene {}",
-                options.mix.current + 1
-            );
-            return;
-        }
+        let Selection {
+            ready,
+            previous_transpose,
+        } = match result {
+            Ok(selection) => selection,
+            Err(reason) => {
+                eprintln!(
+                    "Scene {number} unavailable · {reason} · keeping scene {}",
+                    options.mix.current + 1
+                );
+                return;
+            }
+        };
         let transpose = options.mix.incoming_transpose(index);
         options.mix.switch(
             index,
@@ -354,6 +355,15 @@ impl Port {
         self.requests.pop().ok()
     }
 
+    pub fn cancel(&mut self, recall: Recall) -> Result<(), &'static str> {
+        self.replies
+            .push(Reply {
+                index: recall.index,
+                result: Err("cancelled by Panic"),
+            })
+            .map_err(|_| "Missing scene reply slot.")
+    }
+
     pub fn finish(
         &mut self,
         recall: Recall,
@@ -361,20 +371,25 @@ impl Port {
         previous_transpose: i8,
         engine: &mut Engine,
     ) -> Result<(), &'static str> {
-        let accepted = engine.scene() == Some(recall.index);
-        if accepted {
+        let result = if engine.scene() == Some(recall.index) {
             for change in recall.changes.into_iter().flatten() {
                 if !change.apply(engine) {
                     return Err("Invalid scene fader.");
                 }
             }
-        }
+            Ok(Selection {
+                ready,
+                previous_transpose,
+            })
+        } else if ready & recall.mask == 0 {
+            Err("no ready instruments")
+        } else {
+            Err("controller disconnected")
+        };
         self.replies
             .push(Reply {
                 index: recall.index,
-                ready,
-                accepted,
-                previous_transpose,
+                result,
             })
             .map_err(|_| "Missing scene reply slot.")
     }

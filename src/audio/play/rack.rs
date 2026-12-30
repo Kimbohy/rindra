@@ -21,7 +21,8 @@ const APP: i32 = i32::from_be_bytes(*b"RNDR");
 const SINGLE_SCENE: i32 = 7;
 const WITH_SCENES: i32 = 8;
 const WITH_SETTINGS: i32 = 9;
-const VERSION: i32 = 10;
+const WITH_BUTTONS: i32 = 10;
+const VERSION: i32 = 11;
 const ENCODING: &str = "vst3-host/0.12.0";
 const MAX_MANIFEST: usize = 1024 * 1024;
 
@@ -56,8 +57,10 @@ struct Manifest {
 }
 
 fn schema(mix: &Mix) -> i32 {
-    if mix.scene_sources().next().is_some() {
+    if mix.panic_sources().next().is_some() {
         VERSION
+    } else if mix.scene_sources().next().is_some() {
+        WITH_BUTTONS
     } else if mix.has_settings() {
         WITH_SETTINGS
     } else if mix.has_scenes() {
@@ -260,7 +263,7 @@ pub(super) fn load(path: &Path) -> Result<(Vec<Spec>, Mix)> {
             },
         });
     }
-    Spec::input_count(&specs, mix.scene_sources())?;
+    Spec::input_count(&specs, mix.button_sources())?;
     MidiControls::prepare(&specs, &mix, specs.len())?;
     Ok((specs, mix))
 }
@@ -466,6 +469,7 @@ mod tests {
             "PRAGMA user_version=9",
             "PRAGMA user_version=10",
             "PRAGMA user_version=11",
+            "PRAGMA user_version=12",
             "PRAGMA application_id=0",
         ] {
             save(&path, &[fixture()], &Mix::stereo([-9.5])).unwrap();

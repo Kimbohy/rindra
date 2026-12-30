@@ -26,14 +26,14 @@ use rindra_transport::MAX_FRAMES;
 
 #[derive(Default)]
 struct Controls {
-    panic: AtomicBool,
+    panic: midi::Panic,
     quit: AtomicBool,
     transpose: AtomicI8,
     failed: AtomicBool,
 }
 
 enum Action {
-    Mixer(String),
+    Mixer(String, u64),
     Transpose(i8),
     Save(PathBuf),
     Retry(usize),
@@ -41,18 +41,28 @@ enum Action {
 }
 
 impl Controls {
+    fn with_midi(midi: &mix::MidiControls) -> Arc<Self> {
+        Arc::new(Self {
+            panic: midi.panic().clone(),
+            ..Self::default()
+        })
+    }
+
     fn listen(self: Arc<Self>, actions: mpsc::SyncSender<Action>) {
         for line in std::io::stdin().lines() {
             let Ok(line) = line else { break };
             match line.trim() {
                 "quit" | "q" => break,
-                "panic" | "p" => self.panic.store(true, Ordering::Release),
+                "panic" | "p" => self.panic.trigger(),
                 cmd if matches!(
                     cmd.split_whitespace().next(),
                     Some("mix" | "master" | "send" | "learn" | "scene" | "scenes")
                 ) =>
                 {
-                    if actions.try_send(Action::Mixer(cmd.into())).is_err() {
+                    if actions
+                        .try_send(Action::Mixer(cmd.into(), self.panic.generation()))
+                        .is_err()
+                    {
                         eprintln!("Busy. Mixer command skipped, try again.");
                     }
                 }
@@ -87,7 +97,7 @@ impl Controls {
                         }
                     }
                     _ => eprintln!(
-                        "Use scenes, scene N, mix, learn N [FROM_DB TO_DB], learn scene next|previous|N, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
+                        "Use scenes, scene N, mix, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N, save FILE.rindra, retry N, retry return or quit."
                     ),
                 },
             }
@@ -154,7 +164,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         options.midi_controls.connect(index, writer, &options.mix);
     })?;
     options.midi_controls.show(&options.mix);
-    let controls = Arc::new(Controls::default());
+    let controls = Controls::with_midi(&options.midi_controls);
     let mut player = if layers.is_empty() {
         Player::new(rate, readers, controls.clone(), playback)?
     } else {
@@ -197,7 +207,7 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
         "VST3 instruments · save FILE.rindra · retry N"
     };
     println!(
-        "{label} · type scenes, scene N, mix, learn N [FROM_DB TO_DB], learn scene next|previous|N, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
+        "{label} · type scenes, scene N, mix, learn N [FROM_DB TO_DB], learn scene next|previous|N, learn panic, send SOURCE BUS VALUE, master BUS VALUE, panic, transpose N or quit"
     );
     stream::start(endpoint, player, |_| {
         if controls.failed.load(Ordering::Acquire) {
@@ -223,11 +233,11 @@ pub fn play(id: &str, args: &[String]) -> Result<(), String> {
                     Some(session) => session.retry(),
                     None => eprintln!("Capture is off. Choose --return AUDIO_ID at startup."),
                 },
-                Action::Mixer(cmd) => {
+                Action::Mixer(cmd, generation) => {
                     if cmd == "mix" {
                         show_capture(&capture);
                     }
-                    if let Err(error) = faders.command(&mut options, &cmd) {
+                    if let Err(error) = faders.command_at(&mut options, &cmd, generation) {
                         eprintln!("{error}");
                     }
                 }
@@ -306,6 +316,7 @@ struct Player {
     events: Vec<Timed>,
     channels: usize,
     feeds: Vec<Feed>,
+    last_panic: u64,
     discard_through: Option<Instant>,
     recovery: Option<recovery::Port>,
     faders: Option<mix::Port>,
@@ -402,6 +413,7 @@ impl Player {
             events: Vec::with_capacity(2 + count * (midi::CAPACITY + 1)),
             channels: playback.channels,
             feeds,
+            last_panic: 0,
             discard_through: None,
             recovery: None,
             faders: None,
@@ -434,15 +446,6 @@ impl Player {
     fn collect(&mut self, now: Instant, frames: usize, scene: Option<&mix::Recall>) -> (u16, i8) {
         let start = self.engine.sample();
         self.events.clear();
-        if self.controls.panic.swap(false, Ordering::AcqRel) {
-            self.engine.panic();
-            self.discard_through = Some(now);
-            for instrument in &mut self.instruments {
-                if let Sound::Sine(synth) = &mut instrument.sound {
-                    synth.reset();
-                }
-            }
-        }
         let mut ready = 0;
         let previous_transpose = self.controls.transpose.load(Ordering::Acquire);
         let mut shift = previous_transpose;
@@ -523,15 +526,28 @@ impl Player {
             Some(faders) => faders.apply(&mut self.engine)?,
             None => None,
         };
-        let (ready, previous_transpose) = self.collect(now, frames, recall.as_ref());
+        let generation = self.controls.panic.generation();
+        if generation != self.last_panic {
+            self.last_panic = generation;
+            self.engine.panic();
+            self.discard_through = Some(now);
+            for instrument in &mut self.instruments {
+                if let Sound::Sine(synth) = &mut instrument.sound {
+                    synth.reset();
+                }
+            }
+        }
+        // Take the request before sampling Panic so a simultaneous reset
+        // can reject an unplayed scene without recalling its pitch or levels.
+        let current = recall.as_ref().filter(|r| r.panic_generation == generation);
+        let (ready, previous_transpose) = self.collect(now, frames, current);
         self.engine.process(frames as u32, &self.events)?;
-        if let Some(recall) = recall {
-            self.faders.as_mut().unwrap().finish(
-                recall,
-                ready,
-                previous_transpose,
-                &mut self.engine,
-            )?;
+        if let (Some(port), Some(recall)) = (&mut self.faders, recall) {
+            if recall.panic_generation != generation {
+                port.cancel(recall)?;
+            } else {
+                port.finish(recall, ready, previous_transpose, &mut self.engine)?;
+            }
         }
         // A pedal, fader or button input may have no instrument of its own.
         for keyboard in &self.keyboards {

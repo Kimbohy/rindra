@@ -1,4 +1,4 @@
-//! The control thread owns Main faders, scene buttons and their shared Learn
+//! The control thread owns Main faders, buttons and their shared Learn
 //! session. The renderer sees only accepted gains and scene requests.
 mod learn;
 
@@ -135,11 +135,11 @@ impl MidiControls {
             control.targets.push(target);
         }
         if let Some(source) = mix
-            .scene_sources()
+            .button_sources()
             .find(|source| controls.contains_key(source))
         {
             return Err(format!(
-                "{source} cannot be both a scene button and a Main fader."
+                "{source} cannot be both a button and a Main fader."
             ));
         }
         Ok(Self {
@@ -152,8 +152,14 @@ impl MidiControls {
         })
     }
 
+    pub fn panic(&self) -> &midi::Panic {
+        &self.buttons.panic
+    }
+
     pub fn connect(&mut self, input: usize, writer: &mut midi::Writer, mix: &Mix) {
-        self.buttons.connect(input, writer, mix.scene_sources());
+        let scenes = mix.scene_sources().map(|s| (s, midi::Button::Scene));
+        let panics = mix.panic_sources().map(|s| (s, midi::Button::Panic));
+        self.buttons.connect(input, writer, scenes.chain(panics));
         let mut port = writer.control_port(input, &self.learn, self.instruments);
         for (source, control) in &mut self.controls {
             if source.input == input {

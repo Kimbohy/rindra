@@ -313,7 +313,7 @@ mod tests {
         for _ in 0..2 {
             writer.capture(&[0.125, -0.0625].repeat(4));
         }
-        player.controls.panic.store(true, Ordering::Release);
+        player.controls.panic.trigger();
         player.render(&mut data, now);
         assert_eq!(
             data.as_chunks::<6>().0,

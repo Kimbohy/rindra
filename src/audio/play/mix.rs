@@ -25,6 +25,8 @@ pub(super) struct Mix {
     settings: Option<settings::Settings>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scene_buttons: Vec<SceneButton>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    panic_buttons: Vec<crate::midi::Source>,
     #[serde(skip)]
     memory: BTreeMap<usize, scenes::Remembered>,
     #[serde(skip)]
@@ -166,6 +168,7 @@ impl Mix {
             scenes: Vec::new(),
             settings: None,
             scene_buttons: Vec::new(),
+            panic_buttons: Vec::new(),
             memory: BTreeMap::new(),
             current: 0,
         }

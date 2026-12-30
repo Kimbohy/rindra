@@ -1,4 +1,5 @@
 mod learn;
+mod panic;
 
 use super::*;
 use Message::{NoteOff, NoteOn, Sustain};

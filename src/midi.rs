@@ -3,7 +3,7 @@
 #[cfg(feature = "audio")]
 mod buttons;
 #[cfg(feature = "audio")]
-pub(crate) use buttons::Buttons;
+pub(crate) use buttons::{Button, Buttons, Panic};
 #[cfg(feature = "audio")]
 mod controls;
 #[cfg(feature = "audio")]
